@@ -15,7 +15,7 @@ def parse(company: str, data: list) -> list[Job]:
         cats = j.get("categories") or {}
         location = cats.get("location") or ", ".join(cats.get("allLocations") or [])
         created = j.get("createdAt")
-        posted = datetime.fromtimestamp(created / 1000, tz=timezone.utc).date().isoformat() if created else ""
+        posted = datetime.fromtimestamp(created / 1000, tz=timezone.utc).isoformat(timespec="seconds") if created else ""
         desc = j.get("descriptionPlain", "") + "\n\n" + "\n".join(
             f"{l.get('text', '')}\n{l.get('content', '')}" for l in j.get("lists", []))
         jobs.append(Job(

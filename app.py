@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import time
 
 import streamlit as st
 
-from sosuke import db, fetcher, llm, styles
+from sosuke import db, llm, scheduler, styles
 from sosuke.filters import apply_filters
 from sosuke.profile import FIELD_KEYWORDS, Preferences
 
@@ -17,6 +18,12 @@ styles.setup()
 @st.cache_resource
 def get_conn():
     return db.connect()
+
+
+@st.cache_resource
+def background_checks():
+    """Start the every-15-minutes job check once per server, not once per rerun."""
+    return scheduler.start(secrets())
 
 
 def secrets() -> dict:
@@ -36,35 +43,79 @@ GROUPS = {"home": "Home area", "remote": "Remote", "other": "Relocation"}
 
 
 # ---------------------------------------------------------------- pages
+def _when(posted: str) -> tuple[str, bool]:
+    """("3h ago", is_fresh) from an ISO date or datetime; fresh = posted in the last 24 hours."""
+    if not posted:
+        return "date n/a", False
+    try:
+        t = dt.datetime.fromisoformat(posted.replace("Z", "+00:00"))
+    except ValueError:
+        return posted[:10], False
+    if t.tzinfo is None:
+        if len(posted) <= 10:  # date only
+            days = (dt.date.today() - t.date()).days
+            return ("today" if days <= 0 else f"{days}d ago"), days <= 0
+        t = t.replace(tzinfo=dt.timezone.utc)
+    mins = int((dt.datetime.now(dt.timezone.utc) - t).total_seconds() // 60)
+    if mins < 60:
+        return f"{max(mins, 1)}m ago", True
+    if mins < 1440:
+        return f"{mins // 60}h ago", True
+    return f"{mins // 1440}d ago", False
+
+
+def _card(j) -> str:
+    e = html.escape
+    when, fresh = _when(j.posted)
+    badge = '<span class="new-tag">New</span>' if fresh else ""
+    reloc = ""
+    if j.relocation_quote:
+        reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
+    elif j.location_group == "other":
+        reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
+    return (
+        f'<div class="board-card job-card"><div class="job-main">'
+        f'<div class="board-card-company">{e(j.company)} {badge}</div>'
+        f'<div class="board-card-role"><a href="{e(j.url)}" target="_blank">{e(j.title)}</a></div>'
+        f'<div class="board-card-meta">{GROUPS[j.location_group]} · {e(j.location or "n/a")}'
+        f' · {e(when)} · via {e(j.source)}</div>{reloc}</div>'
+        f'<a class="apply-btn" href="{e(j.apply_url)}" target="_blank" rel="noopener">Apply ↗</a></div>'
+    )
+
+
 def feed_page():
-    st.caption("Summer 2027 internships matched to your fields, home areas and the relocation rule.")
-    c1, c2 = st.columns([1, 5], vertical_alignment="center")
-    if c1.button("Check now", type="primary", width="stretch") or db.count(conn) == 0:
-        with st.spinner("Checking Greenhouse, Lever and Remotive…"):
-            fetched, new = fetcher.refresh(conn, prefs, secrets())
-        c2.caption(f"Fetched {fetched} postings, {new} new.")
+    st.caption("Summer 2027 internships from big companies and small ones, newest first. "
+               "Sōsuke checks for new postings every 15 minutes while the app is open.")
+    status = background_checks()
+    if st.button("Check now", type="primary"):
+        with st.spinner("Checking every source…"):
+            scheduler.check_once(status, secrets())
+    live_feed(status)
+
+
+@st.fragment(run_every="60s")
+def live_feed(status):
+    """Redraws every minute from the database, so new postings appear without a click."""
+    if status.running and db.count(conn) == 0:
+        st.info("First check in progress: gathering postings from every source (about 30 seconds)…")
+        return
+    checked = "checking now…" if status.running else "not yet checked"
+    if status.last_check and not status.running:
+        mins = int((time.time() - status.last_check) // 60)
+        checked = f"last checked {'just now' if mins < 1 else f'{mins} min ago'} · {status.last_new} new"
 
     jobs = apply_filters(db.load_jobs(conn), prefs)
-    pick = st.segmented_control("Show", list(GROUPS), default=list(GROUPS),
+    jobs.sort(key=lambda j: j.posted or "", reverse=True)
+    f1, f2 = st.columns([3, 2], vertical_alignment="bottom")
+    pick = f1.segmented_control("Show", list(GROUPS), default=list(GROUPS), key="group_pick",
                                 selection_mode="multi", format_func=GROUPS.get)
+    fresh_only = f2.toggle("Posted in the last 24 hours", key="fresh_only")
     jobs = [j for j in jobs if j.location_group in (pick or [])]
-    st.caption(f"{len(jobs)} matching internships out of {db.count(conn)} saved postings")
-
+    if fresh_only:
+        jobs = [j for j in jobs if _when(j.posted)[1]]
+    st.caption(f"{len(jobs)} matching internships out of {db.count(conn)} saved postings · {checked}")
     for j in jobs:
-        e = html.escape
-        reloc = ""
-        if j.relocation_quote:
-            reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
-        elif j.location_group == "other":
-            reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
-        st.markdown(
-            f'<div class="board-card">'
-            f'<div class="board-card-company">{e(j.company)}</div>'
-            f'<div class="board-card-role"><a href="{e(j.url)}" target="_blank">{e(j.title)}</a></div>'
-            f'<div class="board-card-meta">{GROUPS[j.location_group]} · {e(j.location or "n/a")}'
-            f' · {e(j.source)} · {e(j.posted or "date n/a")}</div>{reloc}</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown(_card(j), unsafe_allow_html=True)
 
 
 def profile_page():

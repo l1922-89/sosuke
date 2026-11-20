@@ -17,7 +17,7 @@ def parse(data: dict) -> list[Job]:
             location="Remote - " + (j.get("candidate_required_location") or "Anywhere"),
             url=j.get("url", ""),
             description=strip_html(j.get("description", "")),
-            posted=(j.get("publication_date") or "")[:10],
+            posted=(j.get("publication_date") or "")[:19],
             remote=True,
         ))
     return jobs

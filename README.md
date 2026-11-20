@@ -59,7 +59,7 @@ Sōsuke flips that around:
 ## How it works
 
 ```
- Free job APIs ──(every 1–3 hours)──►  Local database (SQLite)
+ Free job APIs ──(every 15 minutes)──►  Local database (SQLite)
  (Adzuna, Greenhouse,                         │
   Lever, USAJOBS…)                            │
                                               ▼
@@ -89,6 +89,7 @@ Only official, free APIs and public job boards. No scraping of sites that forbid
 
 | Source | What it covers | Key needed? | Why it's included |
 |---|---|---|---|
+| **[SimplifyJobs Summer 2027 list](https://github.com/SimplifyJobs/Summer2027-Internships)** | Community-maintained list of thousands of internships, big and small companies, updated many times a day, each linking to the application | No | Catches small companies the day they post, with a direct Apply link. |
 | **[Adzuna API](https://developer.adzuna.com/)** | Millions of U.S. postings aggregated from many job boards | Free key | Broadest coverage, supports location and keyword search. |
 | **Greenhouse job boards** | Postings straight from thousands of companies' own career pages | No | Fresh postings, often before the big boards. You can "follow" companies. |
 | **Lever job boards** | Same idea as Greenhouse, different set of companies | No | More company coverage. |

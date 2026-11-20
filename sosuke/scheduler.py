@@ -1,0 +1,50 @@
+"""Background checks for new postings while the app is open."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+
+from . import db, fetcher
+from .profile import Preferences
+
+log = logging.getLogger("sosuke.scheduler")
+CHECK_EVERY_MIN = 15  # Simplify's list updates many times an hour; company boards are cheap to read
+
+
+@dataclass
+class Status:
+    last_check: float = 0.0
+    last_new: int = 0
+    running: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+
+def check_once(status: Status, secrets: dict | None = None) -> None:
+    """Fetch every source into its own DB connection (safe off the main thread)."""
+    if not status.lock.acquire(blocking=False):
+        return  # a check is already running
+    try:
+        status.running = True
+        conn = db.connect()
+        _, new = fetcher.refresh(conn, Preferences.load(), secrets)
+        conn.close()
+        status.last_new, status.last_check = new, time.time()
+    except Exception:  # never let the background loop die
+        log.exception("background check failed")
+    finally:
+        status.running = False
+        status.lock.release()
+
+
+def start(secrets: dict | None = None, every_min: int = CHECK_EVERY_MIN) -> Status:
+    status = Status()
+
+    def loop():
+        while True:
+            check_once(status, secrets)
+            time.sleep(every_min * 60)
+
+    threading.Thread(target=loop, daemon=True, name="sosuke-fetch").start()
+    return status

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import db
 from .models import Job
 from .profile import Preferences
-from .sources import adzuna, greenhouse, lever, remotive
+from .sources import adzuna, greenhouse, lever, remotive, simplify
 
 
 def fetch_all(prefs: Preferences, secrets: dict | None = None) -> list[Job]:
@@ -14,6 +14,7 @@ def fetch_all(prefs: Preferences, secrets: dict | None = None) -> list[Job]:
     tasks = [(greenhouse.fetch, b) for b in prefs.greenhouse_boards]
     tasks += [(lever.fetch, c) for c in prefs.lever_companies]
     tasks.append((remotive.fetch, "intern"))
+    tasks.append((lambda _: simplify.fetch(), None))
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda t: t[0](t[1]), tasks))
     jobs = [j for batch in results for j in batch]

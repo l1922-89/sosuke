@@ -26,6 +26,8 @@ def matches_season(job: Job, season: str = "Summer 2027") -> bool:
     Postings that don't name a season or year are kept (most don't say).
     """
     target_year = re.search(r"20\d\d", season)
+    if job.terms and job.terms.upper() != "N/A":  # the source states the term(s)
+        return season.lower() in job.terms.lower()
     title = job.title
     if _OTHER_SEASON.search(title) and not re.search(r"\bsummer\b", title, re.I):
         return False
@@ -40,9 +42,10 @@ def matches_field(job: Job, prefs: Preferences) -> bool:
 
 
 def excluded_reason(job: Job, prefs: Preferences) -> str:
-    """Return the excluded keyword found in the title, or ""."""
+    """Return the excluded keyword found in the title or company name, or ""."""
+    text = f"{job.title} {job.company}"
     for kw in prefs.exclude_keywords:
-        if _has_word(job.title, kw):
+        if _has_word(text, kw):
             return kw
     return ""
 

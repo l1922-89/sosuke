@@ -18,7 +18,7 @@ def parse(board: str, data: dict) -> list[Job]:
             location=location,
             url=j.get("absolute_url", ""),
             description=strip_html(j.get("content", "")),
-            posted=(j.get("updated_at") or "")[:10],
+            posted=(j.get("updated_at") or "")[:19],
             remote="remote" in location.lower(),
         ))
     return jobs

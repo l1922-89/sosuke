@@ -1988,6 +1988,19 @@ button[data-testid^="stBaseButton"],
 .board-card-role a { color: var(--text-primary) !important; text-decoration: none; }
 .board-card-role a:hover { color: var(--accent) !important; text-decoration: underline; }
 .board-card-reloc { font-size: 0.82rem; color: var(--accent-mid); margin-top: var(--s-1); }
+.job-card { display: flex; align-items: center; gap: var(--s-4); }
+.job-main { flex: 1; min-width: 0; }
+.apply-btn {
+  flex: none; padding: 6px 14px; border-radius: var(--r-control);
+  background: var(--accent); color: var(--surface) !important;
+  font-size: 0.85rem; font-weight: 600; text-decoration: none !important;
+}
+.apply-btn:hover { background: var(--accent-hover); }
+.new-tag {
+  margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem;
+  font-weight: 600; background: var(--accent-soft); color: var(--accent-deep);
+  vertical-align: middle;
+}
 """
 
 

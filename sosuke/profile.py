@@ -32,7 +32,8 @@ class Preferences:
         "accounting", "accountant", "audit", "investment banking", "trading", "trader",
         "wealth management", "underwriting", "underwriter", "tax", "actuarial",
         "security clearance", "clearance required", "hipaa", "phi", "kyc", "aml",
-        "fraud", "collections", "compliance",
+        "fraud", "collections", "compliance", "patient", "clinical", "medical", "health",
+        "defense", "skillbridge", "department of war", "intelligence community",
         # Not the right level:
         "phd", "master's", "masters", "high school", "mba",
     ])

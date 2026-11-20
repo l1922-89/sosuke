@@ -28,12 +28,21 @@ class Job:
     location: str
     url: str
     description: str = ""
-    posted: str = ""  # ISO date string when known
+    posted: str = ""  # ISO date or datetime when known
     remote: bool = False
+    terms: str = ""  # e.g. "Summer 2027", when the source says
+    first_seen: str = ""  # when Sōsuke first saved it (UTC, from the database)
     # Filled in by the filter step:
     location_group: str = ""  # "home" | "remote" | "other"
     relocation_quote: str = ""
     tags: list[str] = field(default_factory=list)
+
+    @property
+    def apply_url(self) -> str:
+        """Link that opens the application form, not just the description."""
+        if self.source == "lever" and self.url and not self.url.rstrip("/").endswith("/apply"):
+            return self.url.rstrip("/") + "/apply"
+        return self.url
 
     @property
     def id(self) -> str:

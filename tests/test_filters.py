@@ -55,3 +55,16 @@ def test_include_relocation_not_mentioned_toggle():
     p = Preferences(include_relocation_not_mentioned=True)
     kept = apply_filters([job("Business Analyst Intern", "Chicago, IL")], p)
     assert len(kept) == 1
+
+
+def test_season_uses_source_terms():
+    assert matches_season(Job("s", "PM Intern", "A", "Denver", "u", terms="Summer 2027"))
+    assert not matches_season(Job("s", "PM Intern", "A", "Denver", "u", terms="Fall 2026, Winter 2027"))
+    assert matches_season(Job("s", "PM Intern", "A", "Denver", "u", terms="N/A"))
+
+
+def test_exclusions_check_company_name():
+    from sosuke.filters import excluded_reason
+    p = Preferences()
+    assert excluded_reason(Job("s", "Data Analyst Intern", "Intermountain Health", "Remote", "u"), p) == "health"
+    assert excluded_reason(Job("s", "Product Intern", "Tiny Co", "Denver", "u"), p) == ""
