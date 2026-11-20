@@ -1,4 +1,4 @@
-"""My jobs tab: saved/applied/interview tracking, Calendar and Reminders."""
+"""Saved and Applied tabs: saved/applied/interview tracking, Calendar and Reminders."""
 from __future__ import annotations
 
 import datetime as dt
@@ -8,21 +8,27 @@ import streamlit as st
 from . import db, maccalendar, macreminders as mac
 
 ORDER = ["Interview", "Applied", "Saved", "Offer", "Hidden"]
+SAVED = ["Saved", "Hidden"]
+APPLIED = ["Applied", "Interview", "Offer"]
 
 
 def _date(v):
     return dt.date.fromisoformat(v) if v else None
 
 
-def render(conn, scores: dict) -> None:
-    tracked = db.statuses(conn)
+def render(conn, scores: dict, statuses: list[str], key: str) -> None:
+    """One list of tracked jobs. Saved tab: Saved/Hidden. Applied tab: Applied/Interview/Offer."""
+    tracked = {k: v for k, v in db.statuses(conn).items() if v["status"] in statuses}
     if not tracked:
-        st.info("Nothing here yet. On the Job feed, use **Save** or **Applied** on any internship.")
-    counts = {s: sum(1 for t in tracked.values() if t["status"] == s) for s in ORDER}
+        st.info("Nothing here yet. On the Job feed, use **Save** on any internship."
+                if "Saved" in statuses else
+                "Nothing here yet. After you click **Apply** on a job, Sōsuke asks if you applied; "
+                "say Yes and it lands here.")
+    counts = {s: sum(1 for t in tracked.values() if t["status"] == s) for s in statuses}
     st.caption(" · ".join(f"{s}: {n}" for s, n in counts.items() if n) or "")
 
-    show = st.segmented_control("Show", ORDER, default=["Interview", "Applied", "Saved", "Offer"],
-                                selection_mode="multi", key="mj_show")
+    default = [s for s in statuses if s != "Hidden"]
+    show = st.segmented_control("Show", statuses, default=default, selection_mode="multi", key=f"{key}_show")
     rows = [(jid, t) for jid, t in tracked.items() if t["status"] in (show or [])]
     rows.sort(key=lambda r: (ORDER.index(r[1]["status"]), r[1].get("remind_on") or "9999"))
     for jid, t in rows:
@@ -37,14 +43,14 @@ def render(conn, scores: dict) -> None:
             st.markdown(head)
             st.caption(f"{job.location or 'n/a'} · via {job.source}")
             c1, c2, c3, c4 = st.columns([1.2, 1.3, 1.3, 1], vertical_alignment="bottom")
-            status = c1.selectbox("Status", db.STATUSES, db.STATUSES.index(t["status"]), key=f"mj_st_{jid}")
+            status = c1.selectbox("Status", db.STATUSES, db.STATUSES.index(t["status"]), key=f"{key}_st_{jid}")
             label = "Follow up on" if status == "Applied" else "Apply by"
-            remind = c2.date_input(label, _date(t.get("remind_on")), key=f"mj_rem_{jid}", format="MM/DD/YYYY")
-            iv_day = c3.date_input("Interview", _date(t.get("interview_on")), key=f"mj_iv_{jid}",
+            remind = c2.date_input(label, _date(t.get("remind_on")), key=f"{key}_rem_{jid}", format="MM/DD/YYYY")
+            iv_day = c3.date_input("Interview", _date(t.get("interview_on")), key=f"{key}_iv_{jid}",
                                    format="MM/DD/YYYY")
             iv_time = c4.time_input("Time", dt.time.fromisoformat(t["interview_time"]) if t.get("interview_time")
-                                    else dt.time(10, 0), key=f"mj_ivt_{jid}", step=900)
-            notes = st.text_input("Notes", t.get("notes") or "", key=f"mj_n_{jid}",
+                                    else dt.time(10, 0), key=f"{key}_ivt_{jid}", step=900)
+            notes = st.text_input("Notes", t.get("notes") or "", key=f"{key}_n_{jid}",
                                   placeholder="Recruiter name, referral, what they asked…")
             new = dict(remind_on=remind.isoformat() if remind else None,
                        interview_on=iv_day.isoformat() if iv_day else None,
@@ -58,18 +64,19 @@ def render(conn, scores: dict) -> None:
                 kind = "Resume" if d["kind"] == "resume" else "Cover letter"
                 st.download_button(f"{kind} · saved {d['created'][:10]}", d["body"].encode(),
                                    f"{kind.replace(' ', '_')}_{job.company}.txt".replace(" ", "_"),
-                                   "text/plain", key=f"mj_doc_{d['id']}", type="tertiary")
+                                   "text/plain", key=f"{key}_doc_{d['id']}", type="tertiary")
             b1, b2, b3, _ = st.columns([1, 1.3, 1.3, 2])
             b1.link_button("Apply ↗", job.apply_url, width="stretch")
-            if iv_day and b2.button("Interview → Calendar", key=f"mj_cal_{jid}", width="stretch"):
+            if iv_day and b2.button("Interview → Calendar", key=f"{key}_cal_{jid}", width="stretch"):
                 _to_calendar(f"iv-{jid}", f"Interview: {job.company} — {job.title}", iv_day,
                              iv_time.strftime("%H:%M"), job.apply_url)
-            if remind and b3.button(f"{label} → Calendar", key=f"mj_calr_{jid}", width="stretch"):
+            if remind and b3.button(f"{label} → Calendar", key=f"{key}_calr_{jid}", width="stretch"):
                 _to_calendar(f"rem-{jid}", f"{label}: {job.company} — {job.title}", remind, None, job.apply_url)
 
-    st.divider()
-    _reminders_section(conn)
-    _calendar_export(conn)
+    if key == "ap":  # Calendar and Reminders live on the Applied tab
+        st.divider()
+        _reminders_section(conn)
+        _calendar_export(conn)
 
 
 def _to_calendar(uid, summary, day, time_str, url):

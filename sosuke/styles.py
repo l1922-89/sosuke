@@ -2018,6 +2018,9 @@ button[data-testid^="stBaseButton"],
   font-size: 0.85rem; font-weight: 600; text-decoration: none !important;
 }
 .apply-btn:hover { background: var(--accent-hover); }
+.apply-full { display: block; text-align: center; padding: 7px 10px; }
+/* Hidden helper buttons that record Apply clicks and returns to the page */
+[class*="st-key-op_"], .st-key-return_ping { display: none !important; }
 .new-tag {
   margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem;
   font-weight: 600; background: var(--accent-soft); color: var(--accent-deep);

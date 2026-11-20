@@ -69,9 +69,13 @@ def _when(posted: str) -> tuple[str, bool]:
 
 
 BANDS = ["Strong fit", "Good fit", "Fair fit", "Stretch"]
-WITHIN = {"Any time": None, "Last 24 hours": 1, "Last 3 days": 3, "Last week": 7, "Last month": 30}
+WITHIN = {"Any time": None, "Past 24 hours": 1, "Past week": 7, "Past month": 30}
+SORTS = ["Match", "Newest", "Location", "Company"]
+SORT_HELP = {"Match": "Best fit for you first", "Newest": "Most recently posted first",
+             "Location": "Home areas, then remote, then relocation", "Company": "A to Z"}
+GROUP_ORDER = {"home": 0, "remote": 1, "other": 2}
 FEED_KEYS = ["f_search", "f_groups", "f_bands", "f_within", "f_fields", "f_sources", "f_reloc",
-             "f_hide_tracked", "f_show_hidden", "f_min", "f_sort"]
+             "f_show_applied", "f_show_hidden", "f_min", "f_sort"]
 
 
 def _age_days(posted: str) -> float | None:
@@ -116,17 +120,24 @@ def _open_tab(label: str) -> None:
 
 def _job_actions(j, status: str) -> None:
     c = st.columns([1.1, 1, 1, 1.25, 1.25, 0.9])
-    c[0].link_button("Apply ↗", j.apply_url, type="primary", width="stretch")
+    # A real link (so the browser opens it) that also presses a hidden button, so
+    # Sōsuke knows you opened this application and can ask about it later.
+    c[0].markdown(f'<a class="apply-btn apply-full" data-apply-id="{j.id}" href="{html.escape(j.apply_url)}" '
+                  'target="_blank" rel="noopener">Apply ↗</a>', unsafe_allow_html=True)
+    with c[0].container(key=f"op_{j.id}"):
+        if st.button("opened", key=f"opened_{j.id}"):
+            db.mark_opened(conn, j.id)
     saved = status == "Saved"
     if c[1].button("Saved ✓" if saved else "Save", key=f"sv_{j.id}", width="stretch",
-                   help="Keep it on My jobs" if not saved else "Remove from My jobs"):
+                   help="Keep it on your Saved tab" if not saved else "Remove from Saved"):
         db.set_status(conn, j.id, None if saved else "Saved")
         st.rerun(scope="fragment")
     applied = status in {"Applied", "Interview", "Offer"}
     if c[2].button("Applied ✓" if applied else "Applied", key=f"ap_{j.id}", width="stretch",
-                   disabled=applied, help="Mark it applied; set a follow-up date on My jobs"):
+                   disabled=applied, help="Mark it applied; set a follow-up date on your Saved and Applied tabs"):
         db.set_status(conn, j.id, "Applied", remind_on=(dt.date.today() + dt.timedelta(days=7)).isoformat())
-        st.toast(f"Marked applied. Follow-up set for a week from today on My jobs.")
+        db.clear_opened(conn, j.id)
+        st.toast("Moved to Applied. Follow-up set for a week from today.")
         st.rerun(scope="fragment")
     for col, label in ((c[3], "Tailor resume"), (c[4], "Cover letter")):
         if col.button(label, key=f"{label[:2]}_{j.id}", width="stretch"):
@@ -174,11 +185,11 @@ def live_feed(status):
     tracked = {k: v["status"] for k, v in db.statuses(conn).items()}
 
     with st.container(border=True):
-        r1 = st.columns([2.2, 1.2, 1.2], vertical_alignment="bottom")
-        query = r1[0].text_input("Search", key="f_search", placeholder="Company, title or skill, e.g. fintech, SQL")
-        order = r1[1].selectbox("Sort by", ["Best match", "Newest", "Company A–Z"], key="f_sort",
-                                index=0 if scores else 1)
-        within = r1[2].selectbox("Posted", list(WITHIN), key="f_within")
+        query = st.text_input("Search", key="f_search", placeholder="Company, title or skill, e.g. fintech, SQL")
+        r1 = st.columns([1.3, 1.3], vertical_alignment="bottom")
+        within = r1[0].segmented_control("Posted", list(WITHIN), default="Any time", key="f_within") or "Any time"
+        order = r1[1].segmented_control("Sort by", SORTS, default="Match" if scores else "Newest", key="f_sort",
+                                        help=" · ".join(f"{k}: {v}" for k, v in SORT_HELP.items())) or "Newest"
         r2 = st.columns([1.6, 2.2], vertical_alignment="bottom")
         groups = r2[0].segmented_control("Location", list(GROUPS), default=list(GROUPS), key="f_groups",
                                          selection_mode="multi", format_func=GROUPS.get)
@@ -192,7 +203,7 @@ def live_feed(status):
                                  disabled=not scores)
         r4 = st.columns(3)
         reloc_only = r4[0].toggle("Relocation help only", key="f_reloc")
-        hide_tracked = r4[1].toggle("Hide saved and applied", key="f_hide_tracked")
+        show_applied = r4[1].toggle("Show jobs I applied to", key="f_show_applied")
         show_hidden = r4[2].toggle("Show hidden jobs", key="f_show_hidden")
 
     q = query.strip().lower()
@@ -220,13 +231,18 @@ def live_feed(status):
             continue
         if (st_ == "Hidden") != show_hidden:  # hidden jobs show only when asked for
             continue
-        if hide_tracked and st_ in {"Saved", "Applied", "Interview", "Offer"}:
+        if not show_applied and st_ in {"Applied", "Interview", "Offer"}:  # they live on the Applied tab
             continue
         out.append(j)
 
-    if order == "Best match" and scores:
-        out.sort(key=lambda j: (scores[j.id].score, j.posted or ""), reverse=True)
-    elif order == "Company A–Z":
+    def fit(j):
+        return scores[j.id].score if j.id in scores else 0
+
+    if order == "Match" and scores:
+        out.sort(key=lambda j: (fit(j), j.posted or ""), reverse=True)
+    elif order == "Location":
+        out.sort(key=lambda j: (GROUP_ORDER[j.location_group], j.location.lower(), -fit(j)))
+    elif order == "Company":
         out.sort(key=lambda j: (j.company.lower(), j.title.lower()))
     else:
         out.sort(key=lambda j: j.posted or "", reverse=True)
@@ -344,6 +360,69 @@ def chat_page():
         st.session_state.messages.append({"role": "assistant", "content": reply})
 
 
+# ---------------------------------------------------------------- "did you apply?"
+_WATCH_JS = """<script>
+const P = window.parent, D = P.document;
+// Replace any listeners from an earlier copy of this frame.
+if (P.__sosukeClick) D.removeEventListener('click', P.__sosukeClick, true);
+if (P.__sosukeVis) D.removeEventListener('visibilitychange', P.__sosukeVis);
+P.__sosukeClick = (e) => {
+  const a = e.target.closest && e.target.closest('a[data-apply-id]');
+  if (!a) return;
+  const b = D.querySelector('.st-key-op_' + a.dataset.applyId + ' button');
+  if (b) setTimeout(() => b.click(), 50);   // record it; the link itself opens normally
+};
+P.__sosukeVis = () => {
+  if (D.visibilityState !== 'visible') return;
+  const b = D.querySelector('.st-key-return_ping button');
+  if (b) b.click();                          // came back to Sōsuke: ask about applications
+};
+D.addEventListener('click', P.__sosukeClick, true);
+D.addEventListener('visibilitychange', P.__sosukeVis);
+</script>"""
+
+
+def _watch_page() -> None:
+    """Notice Apply clicks and returns to this browser tab (hidden helpers, see _WATCH_JS)."""
+    components.html(_WATCH_JS, height=0)
+    with st.container(key="return_ping"):
+        if st.button("back", key="return_ping_btn"):
+            st.session_state.pop("apply_snooze", None)  # "Not yet" lasts until you leave and come back
+
+
+@st.dialog("Did you apply?")
+def _apply_dialog(job) -> None:
+    st.markdown(f"You opened the application for **{job.title}** at **{job.company}**.")
+    st.caption("Yes moves it to your Applied tab with a follow-up date a week from today.")
+    c1, c2, c3 = st.columns(3)
+    if c1.button("Yes, I applied", type="primary", width="stretch"):
+        db.set_status(conn, job.id, "Applied", remind_on=(dt.date.today() + dt.timedelta(days=7)).isoformat())
+        db.clear_opened(conn, job.id)
+        st.toast(f"Moved {job.company} to Applied.")
+        st.rerun()
+    if c2.button("Not yet", width="stretch"):
+        st.session_state.setdefault("apply_snooze", set()).add(job.id)
+        st.rerun()
+    if c3.button("No", width="stretch", help="Stop asking about this one"):
+        db.clear_opened(conn, job.id)
+        st.rerun()
+
+
+def _ask_if_applied() -> None:
+    snoozed = st.session_state.get("apply_snooze", set())
+    tracked = db.statuses(conn)
+    for job_id in db.opened(conn):
+        if tracked.get(job_id, {}).get("status") in ui_myjobs.APPLIED:
+            db.clear_opened(conn, job_id)  # already marked applied another way
+            continue
+        if job_id in snoozed:
+            continue
+        job = db.get_job(conn, job_id)
+        if job:
+            _apply_dialog(job)
+            return  # one question at a time
+
+
 # ---------------------------------------------------------------- layout
 today = dt.date.today()
 head, mode = st.columns([6, 1], vertical_alignment="center")
@@ -360,12 +439,19 @@ if mode.button("Light mode" if dark_now else "Dark mode", key="mode_toggle",
 all_jobs = apply_filters(db.load_jobs(conn), prefs)
 all_scores = matcher.score_jobs(all_jobs, resume.load_text(), prefs)
 
-tab_feed, tab_mine, tab_resume, tab_letter, tab_chat, tab_profile = st.tabs(
-    ["Job feed", "My jobs", "Resume", "Cover letter", "Assistant", "Profile"])
+_watch_page()
+_ask_if_applied()
+
+n_applied = sum(1 for v in db.statuses(conn).values() if v["status"] in ui_myjobs.APPLIED)
+tab_feed, tab_mine, tab_applied, tab_resume, tab_letter, tab_chat, tab_profile = st.tabs(
+    ["Job feed", "Saved", f"Applied ({n_applied})" if n_applied else "Applied", "Resume", "Cover letter",
+     "Assistant", "Profile"])
 with tab_feed:
     feed_page(all_jobs, all_scores)
 with tab_mine:
-    ui_myjobs.render(conn, all_scores)
+    ui_myjobs.render(conn, all_scores, ui_myjobs.SAVED, "sv")
+with tab_applied:
+    ui_myjobs.render(conn, all_scores, ui_myjobs.APPLIED, "ap")
 with tab_resume:
     ui_docs.resume_tab(conn, all_jobs, all_scores)
 with tab_letter:

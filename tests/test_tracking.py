@@ -57,3 +57,13 @@ def test_reminder_items(conn):
 def test_calendar_event():
     ics = maccalendar.event("iv-1", "Interview: Acme", "2026-12-03", "09:30", description="https://x")
     assert "DTSTART:20261203T093000" in ics and "SUMMARY:Interview: Acme" in ics and "UID:iv-1@sosuke" in ics
+
+
+def test_opened_queue(conn):
+    a, t = ids(conn)["Acme"], ids(conn)["Tiny"]
+    db.mark_opened(conn, a)
+    db.mark_opened(conn, t)
+    db.mark_opened(conn, a)  # clicking twice doesn't duplicate
+    assert sorted(db.opened(conn)) == sorted([a, t])
+    db.clear_opened(conn, a)
+    assert db.opened(conn) == [t]

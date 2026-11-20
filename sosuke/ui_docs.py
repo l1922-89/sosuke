@@ -185,7 +185,7 @@ def resume_tab(conn, jobs, scores) -> None:
         db.save_document(conn, "resume", name, text, job.id if job else None)
         if job and job.id not in db.statuses(conn):
             db.set_status(conn, job.id, "Saved")
-        st.toast(f"Saved “{name}”. Find it under Start from, and on My jobs.")
+        st.toast(f"Saved “{name}”. Find it under Start from, and on your Saved and Applied tabs.")
         st.rerun()
 
 
@@ -312,5 +312,5 @@ def letter_tab(conn, jobs, scores, your_name: str = "") -> None:
         db.save_document(conn, "letter", f"{company} — {role}", draft, job.id if job else None)
         if job and job.id not in db.statuses(conn):
             db.set_status(conn, job.id, "Saved")
-        st.toast("Saved. It's listed on My jobs.")
+        st.toast("Saved. It's listed on your Saved and Applied tabs.")
         st.rerun()

@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE TABLE IF NOT EXISTS mac_links (
     key TEXT PRIMARY KEY, reminder_id TEXT, title TEXT, due TEXT, state TEXT
 );
+CREATE TABLE IF NOT EXISTS opened (     -- Apply links you clicked but haven't confirmed
+    job_id TEXT PRIMARY KEY, opened TEXT DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -159,4 +162,19 @@ def save_mac_link(conn, key, reminder_id, title, due, state) -> None:
 
 def set_mac_link_state(conn, key, state) -> None:
     conn.execute("UPDATE mac_links SET state = ? WHERE key = ?", (state, key))
+    conn.commit()
+
+
+# "Did you apply?" — Apply links clicked, waiting for an answer
+def mark_opened(conn, job_id: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO opened (job_id) VALUES (?)", (job_id,))
+    conn.commit()
+
+
+def opened(conn) -> list[str]:
+    return [r["job_id"] for r in conn.execute("SELECT job_id FROM opened ORDER BY opened")]
+
+
+def clear_opened(conn, job_id: str) -> None:
+    conn.execute("DELETE FROM opened WHERE job_id = ?", (job_id,))
     conn.commit()
