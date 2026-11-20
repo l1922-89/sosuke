@@ -1,13 +1,17 @@
 """Sōsuke — Streamlit app. Run with: python -m streamlit run app.py"""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import html
 import time
 
-import streamlit as st
+import json
 
-from sosuke import db, llm, matcher, resume, scheduler, styles
+import streamlit as st
+import streamlit.components.v1 as components
+
+from sosuke import db, llm, matcher, resume, scheduler, styles, ui_docs, ui_myjobs
 from sosuke.filters import apply_filters
 from sosuke.profile import FIELD_KEYWORDS, Preferences
 
@@ -64,36 +68,93 @@ def _when(posted: str) -> tuple[str, bool]:
     return f"{mins // 1440}d ago", False
 
 
-def _card(j, m=None) -> str:
+BANDS = ["Strong fit", "Good fit", "Fair fit", "Stretch"]
+WITHIN = {"Any time": None, "Last 24 hours": 1, "Last 3 days": 3, "Last week": 7, "Last month": 30}
+FEED_KEYS = ["f_search", "f_groups", "f_bands", "f_within", "f_fields", "f_sources", "f_reloc",
+             "f_hide_tracked", "f_show_hidden", "f_min", "f_sort"]
+
+
+def _age_days(posted: str) -> float | None:
+    if not posted:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(posted.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return (dt.datetime.now(dt.timezone.utc) - t).total_seconds() / 86400
+
+
+def _card_html(j, m=None, status: str = "") -> str:
     e = html.escape
     when, fresh = _when(j.posted)
-    badge = '<span class="new-tag">New</span>' if fresh else ""
+    tags = ('<span class="new-tag">New</span>' if fresh else "") + (
+        f'<span class="status-tag">{e(status)}</span>' if status else "")
+    pill = f'<span class="fit-pill fit-{m.band.split()[0].lower()}">{m.score} · {e(m.band)}</span>' if m else ""
     reloc = ""
     if j.relocation_quote:
         reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
     elif j.location_group == "other":
         reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
-    fit = ""
-    if m:
-        fit = f'<div class="fit-reason"><b>{m.score} · {e(m.band)}.</b> {e(m.reason)}</div>'
-    score = f'<div class="fit-score">{m.score}</div>' if m else ""
+    fit = f'<div class="fit-reason">{e(m.reason)}</div>' if m else ""
     return (
-        f'<div class="board-card job-card">{score}<div class="job-main">'
-        f'<div class="board-card-company">{e(j.company)} {badge}</div>'
-        f'<div class="board-card-role"><a href="{e(j.url)}" target="_blank">{e(j.title)}</a></div>'
+        f'<div class="board-card-company">{e(j.company)} {tags}</div>'
+        f'<div class="job-title-row"><a class="job-title" href="{e(j.url)}" target="_blank">{e(j.title)}</a>{pill}</div>'
         f'<div class="board-card-meta">{GROUPS[j.location_group]} · {e(j.location or "n/a")}'
-        f' · {e(when)} · via {e(j.source)}</div>{reloc}{fit}</div>'
-        f'<a class="apply-btn" href="{e(j.apply_url)}" target="_blank" rel="noopener">Apply ↗</a></div>'
+        f' · {e(when)} · via {e(j.source)}</div>{reloc}{fit}'
     )
 
 
-def feed_page():
-    st.caption("Summer 2027 internships from big companies and small ones, newest first. "
-               "Sōsuke checks for new postings every 15 minutes while the app is open.")
+def _open_tab(label: str) -> None:
+    """Switch to another tab (Streamlit can't do this itself, so click it in the page)."""
+    components.html(
+        f"<!-- {time.time()} --><script>const tabs=window.parent.document.querySelectorAll('[role=tab]');"
+        f"tabs.forEach(t=>{{if(t.textContent.trim()==={json.dumps(label)})t.click();}});"
+        "window.parent.scrollTo({top: 0});</script>", height=0)
+
+
+def _job_actions(j, status: str) -> None:
+    c = st.columns([1.1, 1, 1, 1.25, 1.25, 0.9])
+    c[0].link_button("Apply ↗", j.apply_url, type="primary", width="stretch")
+    saved = status == "Saved"
+    if c[1].button("Saved ✓" if saved else "Save", key=f"sv_{j.id}", width="stretch",
+                   help="Keep it on My jobs" if not saved else "Remove from My jobs"):
+        db.set_status(conn, j.id, None if saved else "Saved")
+        st.rerun(scope="fragment")
+    applied = status in {"Applied", "Interview", "Offer"}
+    if c[2].button("Applied ✓" if applied else "Applied", key=f"ap_{j.id}", width="stretch",
+                   disabled=applied, help="Mark it applied; set a follow-up date on My jobs"):
+        db.set_status(conn, j.id, "Applied", remind_on=(dt.date.today() + dt.timedelta(days=7)).isoformat())
+        st.toast(f"Marked applied. Follow-up set for a week from today on My jobs.")
+        st.rerun(scope="fragment")
+    for col, label in ((c[3], "Tailor resume"), (c[4], "Cover letter")):
+        if col.button(label, key=f"{label[:2]}_{j.id}", width="stretch"):
+            # Point both document tabs at this job, redraw the whole page, then switch tabs.
+            st.session_state["rt_job"] = st.session_state["cl_job"] = st.session_state["doc_job"] = j.id
+            st.session_state["goto_tab"] = "Resume" if label == "Tailor resume" else "Cover letter"
+            st.rerun(scope="app")
+    hidden = status == "Hidden"
+    if c[5].button("Unhide" if hidden else "Hide", key=f"hd_{j.id}", width="stretch", type="tertiary"):
+        db.set_status(conn, j.id, None if hidden else "Hidden")
+        st.rerun(scope="fragment")
+
+
+def feed_page(jobs, scores):
+    st.caption("Summer 2027 internships from big companies and small ones. Sōsuke checks for new postings "
+               "every 15 minutes while the app is open.")
     status = background_checks()
-    if st.button("Check now", type="primary"):
+    c1, c2, _ = st.columns([1, 1, 4])
+    if c1.button("Check now", type="primary", width="stretch"):
         with st.spinner("Checking every source…"):
             scheduler.check_once(status, secrets())
+        st.rerun()
+    if c2.button("Reset filters", width="stretch"):
+        for k in FEED_KEYS:
+            st.session_state.pop(k, None)
+        st.rerun()
+    if not scores:
+        st.info("Upload your resume on the Profile tab to see your fit score next to every job.")
     live_feed(status)
 
 
@@ -110,27 +171,76 @@ def live_feed(status):
 
     jobs = apply_filters(db.load_jobs(conn), prefs)
     scores = matcher.score_jobs(jobs, resume.load_text(), prefs)
-    f1, f2, f3 = st.columns([3, 2, 2], vertical_alignment="bottom")
-    pick = f1.segmented_control("Show", list(GROUPS), default=list(GROUPS), key="group_pick",
-                                selection_mode="multi", format_func=GROUPS.get)
-    order = f2.segmented_control("Sort", ["Best match", "Newest"], key="sort_pick",
-                                 default="Best match" if scores else "Newest")
-    fresh_only = f3.toggle("Posted in the last 24 hours", key="fresh_only")
-    if scores:
-        min_score = st.slider("Minimum fit score", 0, 100, prefs.min_score, step=5, key="min_score")
-        jobs = [j for j in jobs if scores[j.id].score >= min_score]
-    else:
-        st.info("Upload your resume on the Profile tab to see a fit score and reason for every job.")
-    if order == "Best match" and scores:
-        jobs.sort(key=lambda j: (scores[j.id].score, j.posted or ""), reverse=True)
-    else:
-        jobs.sort(key=lambda j: j.posted or "", reverse=True)
-    jobs = [j for j in jobs if j.location_group in (pick or [])]
-    if fresh_only:
-        jobs = [j for j in jobs if _when(j.posted)[1]]
-    st.caption(f"{len(jobs)} matching internships out of {db.count(conn)} saved postings · {checked}")
+    tracked = {k: v["status"] for k, v in db.statuses(conn).items()}
+
+    with st.container(border=True):
+        r1 = st.columns([2.2, 1.2, 1.2], vertical_alignment="bottom")
+        query = r1[0].text_input("Search", key="f_search", placeholder="Company, title or skill, e.g. fintech, SQL")
+        order = r1[1].selectbox("Sort by", ["Best match", "Newest", "Company A–Z"], key="f_sort",
+                                index=0 if scores else 1)
+        within = r1[2].selectbox("Posted", list(WITHIN), key="f_within")
+        r2 = st.columns([1.6, 2.2], vertical_alignment="bottom")
+        groups = r2[0].segmented_control("Location", list(GROUPS), default=list(GROUPS), key="f_groups",
+                                         selection_mode="multi", format_func=GROUPS.get)
+        bands = r2[1].segmented_control("Fit", BANDS, default=BANDS, key="f_bands", selection_mode="multi",
+                                        disabled=not scores)
+        r3 = st.columns([2, 1.6, 1.4], vertical_alignment="bottom")
+        fields = r3[0].multiselect("Field of work", prefs.fields, key="f_fields", placeholder="All my fields")
+        sources = r3[1].multiselect("Source", sorted({j.source for j in jobs}), key="f_sources",
+                                    placeholder="All sources")
+        min_score = r3[2].slider("Minimum fit score", 0, 100, prefs.min_score, step=5, key="f_min",
+                                 disabled=not scores)
+        r4 = st.columns(3)
+        reloc_only = r4[0].toggle("Relocation help only", key="f_reloc")
+        hide_tracked = r4[1].toggle("Hide saved and applied", key="f_hide_tracked")
+        show_hidden = r4[2].toggle("Show hidden jobs", key="f_show_hidden")
+
+    q = query.strip().lower()
+    field_prefs = dataclasses.replace(prefs, fields=fields)
+    days = WITHIN[within]
+    out = []
     for j in jobs:
-        st.markdown(_card(j, scores.get(j.id)), unsafe_allow_html=True)
+        st_ = tracked.get(j.id, "")
+        m = scores.get(j.id)
+        if j.location_group not in (groups or []):
+            continue
+        if q and q not in f"{j.title} {j.company} {j.description}".lower():
+            continue
+        if days is not None:
+            age = _age_days(j.posted)
+            if age is None or age > days:
+                continue
+        if m and (m.band not in (bands or []) or m.score < min_score):
+            continue
+        if fields and matcher.role_fit(j.title, field_prefs) < 1.0:
+            continue
+        if sources and j.source not in sources:
+            continue
+        if reloc_only and not j.relocation_quote:
+            continue
+        if (st_ == "Hidden") != show_hidden:  # hidden jobs show only when asked for
+            continue
+        if hide_tracked and st_ in {"Saved", "Applied", "Interview", "Offer"}:
+            continue
+        out.append(j)
+
+    if order == "Best match" and scores:
+        out.sort(key=lambda j: (scores[j.id].score, j.posted or ""), reverse=True)
+    elif order == "Company A–Z":
+        out.sort(key=lambda j: (j.company.lower(), j.title.lower()))
+    else:
+        out.sort(key=lambda j: j.posted or "", reverse=True)
+
+    st.caption(f"{len(out)} internships match your filters · {len(jobs)} fit your preferences · "
+               f"{db.count(conn)} saved postings · {checked}")
+    limit = st.session_state.get("feed_limit", 40)
+    for j in out[:limit]:
+        with st.container(border=True):
+            st.markdown(_card_html(j, scores.get(j.id), tracked.get(j.id, "")), unsafe_allow_html=True)
+            _job_actions(j, tracked.get(j.id, ""))
+    if len(out) > limit and st.button(f"Show more ({len(out) - limit} left)", key="feed_more"):
+        st.session_state["feed_limit"] = limit + 40
+        st.rerun(scope="fragment")
 
 
 def profile_page():
@@ -199,7 +309,6 @@ def profile_page():
     if look and look != look_now and not (look == "Match my Mac" and st.session_state.get("look_sys")):
         st.session_state["look_sys"] = look == "Match my Mac"
         styles.set_appearance("System" if look == "Match my Mac" else look)
-    st.caption("Resume upload and profile extraction arrive in the next milestone.")
     st.caption("Adzuna: " + ("key found ✓" if secrets().get("ADZUNA_APP_ID") else "no key (optional)"))
 
 
@@ -248,10 +357,22 @@ if mode.button("Light mode" if dark_now else "Dark mode", key="mode_toggle",
                width="stretch", help="Switch between light and dark"):
     styles.set_appearance("Light" if dark_now else "Dark")
 
-tab_feed, tab_chat, tab_profile = st.tabs(["Job feed", "Assistant", "Profile"])
+all_jobs = apply_filters(db.load_jobs(conn), prefs)
+all_scores = matcher.score_jobs(all_jobs, resume.load_text(), prefs)
+
+tab_feed, tab_mine, tab_resume, tab_letter, tab_chat, tab_profile = st.tabs(
+    ["Job feed", "My jobs", "Resume", "Cover letter", "Assistant", "Profile"])
 with tab_feed:
-    feed_page()
+    feed_page(all_jobs, all_scores)
+with tab_mine:
+    ui_myjobs.render(conn, all_scores)
+with tab_resume:
+    ui_docs.resume_tab(conn, all_jobs, all_scores)
+with tab_letter:
+    ui_docs.letter_tab(conn, all_jobs, all_scores, prefs.name)
 with tab_chat:
     chat_page()
 with tab_profile:
     profile_page()
+if goto := st.session_state.pop("goto_tab", None):
+    _open_tab(goto)

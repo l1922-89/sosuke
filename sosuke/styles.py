@@ -1998,6 +1998,20 @@ button[data-testid^="stBaseButton"],
 }
 .fit-reason { font-size: 0.82rem; color: var(--text-secondary); margin-top: var(--s-1); }
 .fit-reason b { color: var(--text-primary); font-weight: 600; }
+.job-title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 2px 0; }
+.job-title { font-size: 1rem; font-weight: 600; color: var(--text-primary) !important; text-decoration: none !important; }
+.job-title:hover { color: var(--accent) !important; text-decoration: underline; }
+.fit-pill {
+  padding: 1px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; white-space: nowrap;
+  border: 1px solid var(--accent-line); background: var(--accent-faint); color: var(--accent-mid);
+}
+.fit-pill.fit-strong { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+.fit-pill.fit-good   { background: var(--accent-soft); color: var(--accent-deep); }
+.fit-pill.fit-stretch { color: var(--text-secondary); background: transparent; border-color: var(--border); }
+.status-tag {
+  margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 600;
+  border: 1px solid var(--border); color: var(--text-secondary); vertical-align: middle;
+}
 .apply-btn {
   flex: none; padding: 6px 14px; border-radius: var(--r-control);
   background: var(--accent); color: var(--surface) !important;
