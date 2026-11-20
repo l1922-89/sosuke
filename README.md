@@ -2,7 +2,7 @@
 
 **A local AI career agent that finds internships for you, explains how well each one fits, and writes tailored resumes and cover letters, all running on your own computer.**
 
-> **Status:** planning. This README describes what Sōsuke will do and how it will be built. Sections marked *(planned)* are not built yet.
+> **Status:** week 1 in progress. The job feed (Greenhouse, Lever, Remotive, optional Adzuna), preferences page and a basic local chat run today. Sections marked *(planned)* are not built yet.
 
 ---
 

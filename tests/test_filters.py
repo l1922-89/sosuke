@@ -1,0 +1,57 @@
+from sosuke.filters import apply_filters, is_internship, matches_field, matches_season
+from sosuke.models import Job
+from sosuke.profile import Preferences
+
+
+def job(title, location="Denver, CO", description="", remote=False):
+    return Job(source="test", title=title, company="Acme", location=location, url="u",
+               description=description, remote=remote)
+
+
+def test_internship_detection():
+    assert is_internship(job("Product Management Intern"))
+    assert is_internship(job("Data Analyst Internship"))
+    assert not is_internship(job("Internal Tools Product Manager"))
+    assert not is_internship(job("International Expansion Lead"))
+
+
+def test_season_summer_2027_only():
+    assert matches_season(job("PM Intern (Summer 2027)"))
+    assert matches_season(job("PM Intern"))  # unspecified is kept
+    assert not matches_season(job("PM Intern (Fall 2027)"))
+    assert not matches_season(job("Spring 2027 Business Operations Internship"))
+    assert not matches_season(job("PM Intern, Summer 2026"))
+    assert not matches_season(job("Part-time Data Analyst Intern"))
+
+
+def test_field_matching():
+    p = Preferences(fields=["Product management"])
+    assert matches_field(job("Associate Product Manager Intern"), p)
+    assert not matches_field(job("Mechanical Engineering Intern"), p)
+
+
+def test_apply_filters_end_to_end():
+    p = Preferences()
+    jobs = [
+        job("Product Manager Intern", "Denver, CO"),                       # home: keep
+        job("Data Analyst Intern", "Remote - US", remote=True),            # remote: keep
+        job("Strategy Intern", "Seattle, WA", "Relocation assistance is provided."),  # keep
+        job("Business Analyst Intern", "Chicago, IL"),                     # no relocation: drop
+        job("Tax Operations Intern", "Denver, CO"),                        # excluded field: drop
+        job("PhD Data Scientist Intern", "Denver, CO"),                    # wrong level: drop
+        job("Product Manager Intern", "Toronto", "Relocation assistance is provided."),  # non-US
+        job("Senior Product Manager", "Denver, CO"),                       # not an internship
+    ]
+    kept = apply_filters(jobs, p)
+    assert [(j.title, j.location_group) for j in kept] == [
+        ("Product Manager Intern", "home"),
+        ("Data Analyst Intern", "remote"),
+        ("Strategy Intern", "other"),
+    ]
+    assert kept[2].relocation_quote
+
+
+def test_include_relocation_not_mentioned_toggle():
+    p = Preferences(include_relocation_not_mentioned=True)
+    kept = apply_filters([job("Business Analyst Intern", "Chicago, IL")], p)
+    assert len(kept) == 1

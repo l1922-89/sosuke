@@ -1,0 +1,6 @@
+[server]
+port = 8503
+headless = true
+
+[theme]
+primaryColor = "#4f6d7a"
