@@ -1,14 +1,17 @@
 """Sōsuke — Streamlit app. Run with: python -m streamlit run app.py"""
 from __future__ import annotations
 
-import pandas as pd
+import datetime as dt
+import html
+
 import streamlit as st
 
-from sosuke import db, fetcher, llm
+from sosuke import db, fetcher, llm, styles
 from sosuke.filters import apply_filters
 from sosuke.profile import FIELD_KEYWORDS, Preferences
 
-st.set_page_config(page_title="Sōsuke", page_icon="🧭", layout="wide")
+st.set_page_config(page_title="Sōsuke", layout="wide", initial_sidebar_state="collapsed")
+styles.setup()
 
 
 @st.cache_resource
@@ -29,36 +32,43 @@ if "prefs" not in st.session_state:
 prefs: Preferences = st.session_state.prefs
 conn = get_conn()
 
+GROUPS = {"home": "Home area", "remote": "Remote", "other": "Relocation"}
+
 
 # ---------------------------------------------------------------- pages
 def feed_page():
-    st.title("🧭 Sōsuke")
-    st.caption("Internships matched to your fields, home areas, and the relocation rule.")
-    c1, c2 = st.columns([1, 4])
-    if c1.button("Check now", type="primary") or db.count(conn) == 0:
+    st.caption("Summer 2027 internships matched to your fields, home areas and the relocation rule.")
+    c1, c2 = st.columns([1, 5], vertical_alignment="center")
+    if c1.button("Check now", type="primary", width="stretch") or db.count(conn) == 0:
         with st.spinner("Checking Greenhouse, Lever and Remotive…"):
             fetched, new = fetcher.refresh(conn, prefs, secrets())
-        c2.success(f"Fetched {fetched} postings, {new} new.")
+        c2.caption(f"Fetched {fetched} postings, {new} new.")
 
     jobs = apply_filters(db.load_jobs(conn), prefs)
-    groups = {"home": "📍 Home area", "remote": "🏠 Remote", "other": "✈️ Relocation"}
-    pick = st.multiselect("Show", list(groups), default=list(groups), format_func=groups.get)
-    jobs = [j for j in jobs if j.location_group in pick]
-    st.write(f"**{len(jobs)}** matching internships out of {db.count(conn)} saved postings.")
+    pick = st.segmented_control("Show", list(GROUPS), default=list(GROUPS),
+                                selection_mode="multi", format_func=GROUPS.get)
+    jobs = [j for j in jobs if j.location_group in (pick or [])]
+    st.caption(f"{len(jobs)} matching internships out of {db.count(conn)} saved postings")
 
     for j in jobs:
-        with st.container(border=True):
-            st.markdown(f"**[{j.title}]({j.url})** — {j.company}")
-            st.caption(f"{groups[j.location_group]} · {j.location or 'n/a'} · {j.source} · {j.posted or 'date n/a'}")
-            if j.relocation_quote:
-                st.markdown(f"Relocation help ✓ — _“{j.relocation_quote}”_")
-            elif j.location_group == "other":
-                st.markdown("Relocation: not mentioned")
+        e = html.escape
+        reloc = ""
+        if j.relocation_quote:
+            reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
+        elif j.location_group == "other":
+            reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
+        st.markdown(
+            f'<div class="board-card">'
+            f'<div class="board-card-company">{e(j.company)}</div>'
+            f'<div class="board-card-role"><a href="{e(j.url)}" target="_blank">{e(j.title)}</a></div>'
+            f'<div class="board-card-meta">{GROUPS[j.location_group]} · {e(j.location or "n/a")}'
+            f' · {e(j.source)} · {e(j.posted or "date n/a")}</div>{reloc}</div>',
+            unsafe_allow_html=True,
+        )
 
 
 def profile_page():
-    st.title("Profile & preferences")
-    with st.form("prefs"):
+    with st.form("prefs_form"):
         name = st.text_input("Your name", prefs.name)
         fields = st.multiselect("Fields of work", list(FIELD_KEYWORDS), prefs.fields)
         extra = st.text_input("Extra title keywords (comma-separated)", ", ".join(prefs.extra_keywords))
@@ -79,6 +89,14 @@ def profile_page():
             prefs.greenhouse_boards, prefs.lever_companies = split(gh), split(lv)
             prefs.save()
             st.success("Saved.")
+
+    st.subheader("Appearance")
+    look_now = "Dark" if styles.is_dark() else "Light"
+    look = st.segmented_control("Theme", ["Light", "Dark", "Match my Mac"], default=look_now,
+                                key="look_pick", help="Saved in this browser.")
+    if look and look != look_now and not (look == "Match my Mac" and st.session_state.get("look_sys")):
+        st.session_state["look_sys"] = look == "Match my Mac"
+        styles.set_appearance("System" if look == "Match my Mac" else look)
     st.caption("Resume upload and profile extraction arrive in the next milestone.")
     st.caption("Adzuna: " + ("key found ✓" if secrets().get("ADZUNA_APP_ID") else "no key (optional)"))
 
@@ -91,15 +109,15 @@ SYSTEM_PROMPT = (
 
 
 def chat_page():
-    st.title("Chat with Sōsuke")
     st.caption("Runs on your computer through Ollama. Job search and document tools come next.")
     models = llm.available_models()
     if not models:
         st.warning("Ollama isn't running. Start it with `ollama serve`.")
         return
     default = llm.DEFAULT_MODEL if llm.DEFAULT_MODEL in models else models[0]
-    model = st.sidebar.selectbox("Model", models, index=models.index(default))
-    if st.sidebar.button("New chat"):
+    m1, m2 = st.columns([3, 1], vertical_alignment="bottom")
+    model = m1.selectbox("Model", models, index=models.index(default))
+    if m2.button("New chat", width="stretch"):
         st.session_state.messages = []
     st.session_state.setdefault("messages", [])
     for m in st.session_state.messages:
@@ -115,8 +133,23 @@ def chat_page():
         st.session_state.messages.append({"role": "assistant", "content": reply})
 
 
-st.navigation([
-    st.Page(feed_page, title="Job feed", icon="📋", default=True),
-    st.Page(chat_page, title="Chat", icon="💬"),
-    st.Page(profile_page, title="Profile", icon="👤"),
-]).run()
+# ---------------------------------------------------------------- layout
+today = dt.date.today()
+head, mode = st.columns([6, 1], vertical_alignment="center")
+head.markdown(
+    '<div class="page-head"><h1>Sōsuke</h1>'
+    f'<span class="page-date">{today:%b} {today.day}, {today:%Y}</span></div>',
+    unsafe_allow_html=True,
+)
+dark_now = styles.is_dark()
+if mode.button("Light mode" if dark_now else "Dark mode", key="mode_toggle",
+               width="stretch", help="Switch between light and dark"):
+    styles.set_appearance("Light" if dark_now else "Dark")
+
+tab_feed, tab_chat, tab_profile = st.tabs(["Job feed", "Assistant", "Profile"])
+with tab_feed:
+    feed_page()
+with tab_chat:
+    chat_page()
+with tab_profile:
+    profile_page()
