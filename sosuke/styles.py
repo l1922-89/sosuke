@@ -1990,6 +1990,14 @@ button[data-testid^="stBaseButton"],
 .board-card-reloc { font-size: 0.82rem; color: var(--accent-mid); margin-top: var(--s-1); }
 .job-card { display: flex; align-items: center; gap: var(--s-4); }
 .job-main { flex: 1; min-width: 0; }
+.fit-score {
+  flex: none; width: 46px; height: 46px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--serif); font-size: 1.15rem; color: var(--accent-deep);
+  background: var(--accent-soft); border: 1px solid var(--accent-line);
+}
+.fit-reason { font-size: 0.82rem; color: var(--text-secondary); margin-top: var(--s-1); }
+.fit-reason b { color: var(--text-primary); font-weight: 600; }
 .apply-btn {
   flex: none; padding: 6px 14px; border-radius: var(--r-control);
   background: var(--accent); color: var(--surface) !important;

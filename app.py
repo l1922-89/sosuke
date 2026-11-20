@@ -7,7 +7,7 @@ import time
 
 import streamlit as st
 
-from sosuke import db, llm, scheduler, styles
+from sosuke import db, llm, matcher, resume, scheduler, styles
 from sosuke.filters import apply_filters
 from sosuke.profile import FIELD_KEYWORDS, Preferences
 
@@ -64,7 +64,7 @@ def _when(posted: str) -> tuple[str, bool]:
     return f"{mins // 1440}d ago", False
 
 
-def _card(j) -> str:
+def _card(j, m=None) -> str:
     e = html.escape
     when, fresh = _when(j.posted)
     badge = '<span class="new-tag">New</span>' if fresh else ""
@@ -73,12 +73,16 @@ def _card(j) -> str:
         reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
     elif j.location_group == "other":
         reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
+    fit = ""
+    if m:
+        fit = f'<div class="fit-reason"><b>{m.score} · {e(m.band)}.</b> {e(m.reason)}</div>'
+    score = f'<div class="fit-score">{m.score}</div>' if m else ""
     return (
-        f'<div class="board-card job-card"><div class="job-main">'
+        f'<div class="board-card job-card">{score}<div class="job-main">'
         f'<div class="board-card-company">{e(j.company)} {badge}</div>'
         f'<div class="board-card-role"><a href="{e(j.url)}" target="_blank">{e(j.title)}</a></div>'
         f'<div class="board-card-meta">{GROUPS[j.location_group]} · {e(j.location or "n/a")}'
-        f' · {e(when)} · via {e(j.source)}</div>{reloc}</div>'
+        f' · {e(when)} · via {e(j.source)}</div>{reloc}{fit}</div>'
         f'<a class="apply-btn" href="{e(j.apply_url)}" target="_blank" rel="noopener">Apply ↗</a></div>'
     )
 
@@ -105,20 +109,67 @@ def live_feed(status):
         checked = f"last checked {'just now' if mins < 1 else f'{mins} min ago'} · {status.last_new} new"
 
     jobs = apply_filters(db.load_jobs(conn), prefs)
-    jobs.sort(key=lambda j: j.posted or "", reverse=True)
-    f1, f2 = st.columns([3, 2], vertical_alignment="bottom")
+    scores = matcher.score_jobs(jobs, resume.load_text(), prefs)
+    f1, f2, f3 = st.columns([3, 2, 2], vertical_alignment="bottom")
     pick = f1.segmented_control("Show", list(GROUPS), default=list(GROUPS), key="group_pick",
                                 selection_mode="multi", format_func=GROUPS.get)
-    fresh_only = f2.toggle("Posted in the last 24 hours", key="fresh_only")
+    order = f2.segmented_control("Sort", ["Best match", "Newest"], key="sort_pick",
+                                 default="Best match" if scores else "Newest")
+    fresh_only = f3.toggle("Posted in the last 24 hours", key="fresh_only")
+    if scores:
+        min_score = st.slider("Minimum fit score", 0, 100, prefs.min_score, step=5, key="min_score")
+        jobs = [j for j in jobs if scores[j.id].score >= min_score]
+    else:
+        st.info("Upload your resume on the Profile tab to see a fit score and reason for every job.")
+    if order == "Best match" and scores:
+        jobs.sort(key=lambda j: (scores[j.id].score, j.posted or ""), reverse=True)
+    else:
+        jobs.sort(key=lambda j: j.posted or "", reverse=True)
     jobs = [j for j in jobs if j.location_group in (pick or [])]
     if fresh_only:
         jobs = [j for j in jobs if _when(j.posted)[1]]
     st.caption(f"{len(jobs)} matching internships out of {db.count(conn)} saved postings · {checked}")
     for j in jobs:
-        st.markdown(_card(j), unsafe_allow_html=True)
+        st.markdown(_card(j, scores.get(j.id)), unsafe_allow_html=True)
 
 
 def profile_page():
+    st.subheader("Resume")
+    st.caption("Stays on this computer (data/resume.txt). Sōsuke only reads what it says and never adds skills.")
+    up = st.file_uploader("Upload your resume (PDF, Word or text)", type=["pdf", "docx", "txt"])
+    if up is not None and st.session_state.get("resume_name") != (up.name, up.size):
+        try:
+            text = resume.extract_text(up.name, up.getvalue())
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            facts = resume.parse_facts(text)
+            resume.save_text(text)
+            prefs.skills, prefs.grad_year, prefs.degree_level = facts.skills, facts.grad_year, facts.degree_level
+            prefs.save()
+            st.session_state.resume_name = (up.name, up.size)
+            st.success(f"Read {len(text.split())} words and found {len(facts.skills)} skills.")
+    current = resume.load_text()
+    if current and not prefs.skills:  # resume saved before skills were extracted
+        prefs.skills = resume.parse_facts(current).skills
+    if current:
+        with st.expander("What Sōsuke read from your resume"):
+            st.text(current[:4000])
+        with st.form("skills_form"):
+            skills = st.text_area("Your skills (edit freely; used for scoring)", ", ".join(prefs.skills))
+            g1, g2 = st.columns(2)
+            year = g1.number_input("Graduation year", 2024, 2035, prefs.grad_year or 2028)
+            levels = ["bachelor", "master", "phd"]
+            level = g2.selectbox("Degree you're pursuing", levels, levels.index(prefs.degree_level),
+                                 format_func=lambda v: {"bachelor": "Bachelor's", "master": "Master's",
+                                                        "phd": "PhD"}[v])
+            if st.form_submit_button("Save skills"):
+                prefs.skills = [x.strip().lower() for x in skills.split(",") if x.strip()]
+                prefs.grad_year, prefs.degree_level = int(year), level
+                prefs.save()
+                st.success("Saved. Scores update on the Job feed.")
+
+    st.subheader("Preferences")
     with st.form("prefs_form"):
         name = st.text_input("Your name", prefs.name)
         fields = st.multiselect("Fields of work", list(FIELD_KEYWORDS), prefs.fields)

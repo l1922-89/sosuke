@@ -32,12 +32,17 @@ class Preferences:
         "accounting", "accountant", "audit", "investment banking", "trading", "trader",
         "wealth management", "underwriting", "underwriter", "tax", "actuarial",
         "security clearance", "clearance required", "hipaa", "phi", "kyc", "aml",
-        "fraud", "collections", "compliance", "patient", "clinical", "medical", "health",
+        "fraud", "collections", "compliance", "patient", "clinical", "medical", "health", "healthcare",
         "defense", "skillbridge", "department of war", "intelligence community",
         # Not the right level:
         "phd", "master's", "masters", "high school", "mba",
     ])
     extra_keywords: list[str] = field(default_factory=list)  # added title keywords
+    # From the resume (editable on the Profile tab):
+    skills: list[str] = field(default_factory=list)
+    grad_year: int | None = None
+    degree_level: str = "bachelor"
+    min_score: int = 0  # hide jobs scoring below this
     greenhouse_boards: list[str] = field(default_factory=lambda: [
         "stripe", "affirm", "brex", "chime", "mercury", "carta", "gusto", "sofi",
         "coinbase", "robinhood", "datadog", "guild", "samsara", "figma", "databricks",

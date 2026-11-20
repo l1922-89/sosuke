@@ -6,7 +6,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import db, fetcher
+from . import db, descriptions, fetcher
+from .filters import apply_filters
 from .profile import Preferences
 
 log = logging.getLogger("sosuke.scheduler")
@@ -28,9 +29,13 @@ def check_once(status: Status, secrets: dict | None = None) -> None:
     try:
         status.running = True
         conn = db.connect()
-        _, new = fetcher.refresh(conn, Preferences.load(), secrets)
+        prefs = Preferences.load()
+        _, new = fetcher.refresh(conn, prefs, secrets)
+        status.last_new = new
+        # Read posting pages for matching jobs that came without a description.
+        descriptions.fill(conn, apply_filters(db.load_jobs(conn), prefs))
         conn.close()
-        status.last_new, status.last_check = new, time.time()
+        status.last_check = time.time()
     except Exception:  # never let the background loop die
         log.exception("background check failed")
     finally:

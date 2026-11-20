@@ -263,10 +263,10 @@ sosuke/
 ### Week 1: working core
 - [ ] **Day 1:** project structure, secrets setup, README
 - [ ] **Days 2–3:** chat agent on Ollama with history and New chat
-- [ ] **Days 4–5:** resume upload → profile; Adzuna fetching into SQLite
+- [x] **Days 4–5:** resume upload → profile; job fetching into SQLite
 
 ### Week 2: what makes it useful
-- [ ] **Days 6–7:** embedding matching with explanations; ranked job feed
+- [x] **Days 6–7:** matching with explanations (TF-IDF + skills + role fit; embeddings later); ranked job feed
 - [ ] **Day 8:** resume tailoring and cover letters
 - [ ] **Day 9:** scheduled fetching, Greenhouse/Lever company following, relocation filter
 - [ ] **Day 10:** connect the chat agent to jobs and documents

@@ -1,0 +1,128 @@
+"""Score a job 0–100 against the user's resume and preferences, with a short reason.
+
+Weights follow the README: ~60% meaning match (text similarity + skills),
+~25% must-have check, ~15% preferences.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, field
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+from .models import Job
+from .profile import Preferences
+from .skills import find_skills
+
+# Meaning match (60%) = text similarity + skill overlap + how well the role itself fits.
+W_SIMILARITY, W_SKILLS, W_ROLE = 0.20, 0.25, 0.15
+W_MUST, W_PREFS = 0.25, 0.15
+SIM_FULL = 0.12  # TF-IDF cosine at or above this counts as a full similarity match
+SKILL_CAP = 6  # a posting listing 20 tools shouldn't need all 20; 6 hits = full skill match
+
+# Role words for each field of work; titles with these are the user's target roles.
+ROLE_WORDS = {
+    "Product management": ["product manag", "associate product", "apm", "product owner", "product operations",
+                           "product strategy", "product intern", "product analyst"],
+    "Data / business analyst": ["analyst", "analytics", "business intelligence", "insights", "data science"],
+    "Program / project management": ["program manag", "project manag", "program coordinator", "operations",
+                                     "pmo", "strategy"],
+    "Fintech": ["product", "analyst", "strategy", "operations", "payments"],
+}
+OFF_ROLE = ["software engineer", "engineering intern", "embedded", "hardware", "mechanical", "electrical",
+            "design intern", "designer", "machine learning", "test engineer", "data engineer", "ai engineer"]
+
+
+@dataclass
+class Match:
+    score: int
+    band: str
+    matched: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def reason(self) -> str:
+        parts = []
+        if self.matched:
+            parts.append("Matches your " + ", ".join(self.matched[:5]))
+        if self.missing:
+            parts.append("Missing " + ", ".join(self.missing[:3]))
+        parts += self.flags
+        return ". ".join(parts) + "." if parts else "Few details in the posting to compare against."
+
+
+def band(score: int) -> str:
+    return "Strong fit" if score >= 80 else "Good fit" if score >= 65 else "Fair fit" if score >= 50 else "Stretch"
+
+
+def must_have_flags(text: str, prefs: Preferences) -> list[str]:
+    """Hard requirements in the posting the user doesn't meet."""
+    low = text.lower()
+    flags = []
+    if prefs.degree_level == "bachelor":
+        if re.search(r"(phd|ph\.d\.?|doctoral)\s+(student|candidate|program)s?\b|pursuing an? (phd|ph\.d)", low):
+            flags.append("Asks for PhD students")
+        elif re.search(r"(master'?s|graduate)\s+(student|candidate|degree program)s?\s+(only|required)|"
+                       r"pursuing an? master'?s", low):
+            flags.append("Asks for master's students")
+    if prefs.grad_year:
+        for m in re.finditer(r"graduat\w*[^.\n]{0,60}", low):
+            years = {int(y) for y in re.findall(r"\b(20[2-3]\d)\b", m.group())}
+            if years and prefs.grad_year not in years:
+                if not (len(years) == 2 and min(years) <= prefs.grad_year <= max(years)):
+                    flags.append(f"Wants {'/'.join(map(str, sorted(years)))} graduates")
+                break
+    return flags
+
+
+def role_fit(title: str, prefs: Preferences) -> float:
+    t = title.lower()
+    if any(w in t for f in prefs.fields for w in ROLE_WORDS.get(f, [])) and not any(w in t for w in OFF_ROLE):
+        return 1.0
+    return 0.25 if any(w in t for w in OFF_ROLE) else 0.6
+
+
+def preference_score(job: Job) -> float:
+    place = {"home": 1.0, "remote": 0.85}.get(job.location_group, 0.7 if job.relocation_quote else 0.5)
+    fresh = 1.0
+    if job.posted:
+        try:
+            days = (dt.date.today() - dt.date.fromisoformat(job.posted[:10])).days
+            fresh = 1.0 if days <= 3 else 0.8 if days <= 14 else 0.6
+        except ValueError:
+            pass
+    return 0.75 * place + 0.25 * fresh
+
+
+def score_jobs(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, Match]:
+    """Score every job. Returns {job.id: Match}. Empty if there's no resume yet."""
+    if not resume_text.strip() or not jobs:
+        return {}
+    docs = [f"{j.title} {j.title} {j.title}\n{j.description}" for j in jobs]
+    vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, stop_words="english", max_features=20000)
+    matrix = vec.fit_transform([resume_text, *docs])
+    sims = cosine_similarity(matrix[0:1], matrix[1:])[0]
+    mine = {s.lower() for s in prefs.skills} or set(find_skills(resume_text))
+
+    out = {}
+    for job, sim in zip(jobs, sims):
+        text = f"{job.title}\n{job.description}"
+        wanted = find_skills(text, ignore=job.company)
+        matched = [s for s in wanted if s in mine]
+        missing = [s for s in wanted if s not in mine]
+        flags = must_have_flags(text, prefs)
+        sim_part = min(1.0, sim / SIM_FULL)
+        role = W_ROLE * role_fit(job.title, prefs)
+        if wanted:
+            skill_part = min(1.0, len(matched) / min(len(wanted), SKILL_CAP))
+            meaning = W_SIMILARITY * sim_part + W_SKILLS * skill_part + role
+        else:  # posting lists no recognizable skills: lean on similarity alone
+            meaning = (W_SIMILARITY + W_SKILLS) * sim_part + role
+        must = 0.2 if flags else 1.0
+        total = meaning + W_MUST * must + W_PREFS * preference_score(job)
+        s = round(100 * total)
+        out[job.id] = Match(s, band(s), matched, missing, flags)
+    return out
