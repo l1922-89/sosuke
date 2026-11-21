@@ -6,9 +6,9 @@ import html
 
 import streamlit as st
 
-from . import ats, db, descriptions, resume
-from . import coverletter as cl
-from . import resumetailor as rt
+from .. import ats, db, descriptions, resume
+from .. import coverletter as cl
+from .. import resumetailor as rt
 
 CL_EXAMPLE = """{date}
 

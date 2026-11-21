@@ -97,10 +97,39 @@ def preference_score(job: Job) -> float:
     return 0.75 * place + 0.25 * fresh
 
 
+_CACHE: dict[str, dict[str, Match]] = {}
+
+
+def _signature(jobs: list[Job], resume_text: str, prefs: Preferences) -> str:
+    import hashlib
+    import json
+
+    h = hashlib.sha1()
+    h.update(resume_text.encode())
+    h.update(json.dumps([prefs.skills, prefs.fields, prefs.grad_year, prefs.degree_level], default=str).encode())
+    h.update(dt.date.today().isoformat().encode())  # freshness is part of the score
+    for j in jobs:
+        h.update(f"{j.id}|{len(j.description or '')}|{j.location_group}|{bool(j.relocation_quote)}".encode())
+    return h.hexdigest()
+
+
 def score_jobs(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, Match]:
-    """Score every job. Returns {job.id: Match}. Empty if there's no resume yet."""
+    """Score every job. Returns {job.id: Match}. Empty if there's no resume yet.
+
+    Results are cached: the feed redraws every minute, but scores only change when
+    the jobs, your resume or your profile do.
+    """
     if not resume_text.strip() or not jobs:
         return {}
+    sig = _signature(jobs, resume_text, prefs)
+    if sig not in _CACHE:
+        if len(_CACHE) > 8:
+            _CACHE.clear()
+        _CACHE[sig] = _score(jobs, resume_text, prefs)
+    return _CACHE[sig]
+
+
+def _score(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, Match]:
     docs = [f"{j.title} {j.title} {j.title}\n{j.description}" for j in jobs]
     vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, stop_words="english", max_features=20000)
     matrix = vec.fit_transform([resume_text, *docs])

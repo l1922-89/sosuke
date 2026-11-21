@@ -50,13 +50,56 @@ def excluded_reason(job: Job, prefs: Preferences) -> str:
     return ""
 
 
+def excluded_company(job: Job, prefs: Preferences) -> str:
+    """The skip-list entry the company name matches, or ""."""
+    name = job.company.lower()
+    return next((c for c in prefs.exclude_companies if c.lower() and _has_word(name, c)), "")
+
+
+def _link_key(job: Job) -> str:
+    """What identifies the application, whichever source linked to it.
+
+    Greenhouse job numbers (…/jobs/123 or ?gh_jid=123) win; otherwise the link
+    without its ?query, trailing slash or Lever's /apply.
+    """
+    url = job.apply_url.lower()
+    m = re.search(r"[?&]gh_jid=(\d+)", url) or re.search(r"greenhouse\.io/[^?#]*/jobs/(\d+)", url)
+    if m:
+        return "gh:" + m.group(1)
+    return url.split("?")[0].split("#")[0].rstrip("/").removesuffix("/apply")
+
+
+def merge_duplicates(jobs: list[Job]) -> list[Job]:
+    """One card per real job when two sources list it (same company and application link).
+
+    Keeps the listing with the fuller description, and fills in anything it lacks
+    (the term, the relocation quote) from the other.
+    """
+    kept: dict[tuple, Job] = {}
+    order: list[tuple] = []
+    for j in jobs:
+        key = (j.company.strip().lower(), _link_key(j)) if j.apply_url else (j.id,)
+        if key not in kept:
+            kept[key] = j
+            order.append(key)
+            continue
+        a, b = kept[key], j
+        best, other = (a, b) if len((a.description or "").strip()) >= len((b.description or "").strip()) else (b, a)
+        best.terms = best.terms or other.terms
+        best.relocation_quote = best.relocation_quote or other.relocation_quote
+        if best.location_group != "home" and other.location_group == "home":
+            best.location_group, best.location = other.location_group, other.location
+        kept[key] = best
+    return [kept[k] for k in order]
+
+
 def apply_filters(jobs: list[Job], prefs: Preferences) -> list[Job]:
     """Run every rule and return the jobs to show, with location info filled in."""
     kept: list[Job] = []
     for job in jobs:
         if not is_internship(job) or not matches_season(job, prefs.season):
             continue
-        if not matches_field(job, prefs) or excluded_reason(job, prefs):
+        if not matches_field(job, prefs) or excluded_reason(job, prefs) or excluded_company(job, prefs):
             continue
         group, quote = classify(job.location, job.description, prefs.home_areas, job.remote, job.title)
         job.location_group, job.relocation_quote = group, quote
@@ -68,4 +111,4 @@ def apply_filters(jobs: list[Job], prefs: Preferences) -> list[Job]:
             if not prefs.include_relocation_not_mentioned:
                 continue
         kept.append(job)
-    return kept
+    return merge_duplicates(kept)

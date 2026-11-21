@@ -2020,7 +2020,7 @@ button[data-testid^="stBaseButton"],
 .apply-btn:hover { background: var(--accent-hover); }
 .apply-full { display: block; text-align: center; padding: 7px 10px; }
 /* Hidden helper buttons that record Apply clicks and returns to the page */
-[class*="st-key-op_"], .st-key-return_ping { display: none !important; }
+[class*="st-key-op_"], .st-key-return_ping, [class*="st-key-js_"] { display: none !important; }
 .new-tag {
   margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem;
   font-weight: 600; background: var(--accent-soft); color: var(--accent-deep);
@@ -2105,10 +2105,10 @@ def set_appearance(choice: str) -> None:
     this writes the same key its own menu uses, then reloads to apply it.
     """
     import json
-    import streamlit.components.v1 as components
-    components.html(
-        "<script>const w=window.parent;"
-        "w.localStorage.setItem('stActiveTheme-'+w.location.pathname+'-v2',"
-        f"{json.dumps(json.dumps(choice))});w.location.reload();</script>",
-        height=0,
-    )
+    with st.container(key="js_appearance"):  # hidden by the .st-key-js_* rule
+        st.iframe(
+            "<script>const w=window.parent;"
+            "w.localStorage.setItem('stActiveTheme-'+w.location.pathname+'-v2',"
+            f"{json.dumps(json.dumps(choice))});w.location.reload();</script>",
+            height=1,
+        )

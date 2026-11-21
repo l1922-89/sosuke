@@ -38,6 +38,16 @@ class Preferences:
         "phd", "master's", "masters", "high school", "mba",
     ])
     extra_keywords: list[str] = field(default_factory=list)  # added title keywords
+    # Companies to skip entirely (matched anywhere in the company name). Traditional
+    # finance firms are out; fintech product companies (Stripe, Q2, Ramp…) stay in.
+    exclude_companies: list[str] = field(default_factory=lambda: [
+        "pimco", "lpl financial", "wealth advisors", "wealth management", "asset management",
+        "capital management", "investments", "securities", "edward jones", "charles schwab", "fidelity",
+        "blackrock", "vanguard", "jpmorgan", "j.p. morgan", "goldman sachs", "morgan stanley",
+        "wells fargo", "citigroup", "bank of america", "citadel", "jane street", "two sigma",
+        "hudson river trading", "optiver", "susquehanna", "de shaw", "d. e. shaw", "point72",
+        "millennium", "bridgewater",
+    ])
     # From the resume (editable on the Profile tab):
     skills: list[str] = field(default_factory=list)
     grad_year: int | None = None

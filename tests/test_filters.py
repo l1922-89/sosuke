@@ -4,7 +4,8 @@ from sosuke.profile import Preferences
 
 
 def job(title, location="Denver, CO", description="", remote=False):
-    return Job(source="test", title=title, company="Acme", location=location, url="u",
+    return Job(source="test", title=title, company="Acme", location=location,
+               url=f"https://acme.example/{title}/{location}",
                description=description, remote=remote)
 
 
@@ -68,3 +69,36 @@ def test_exclusions_check_company_name():
     p = Preferences()
     assert excluded_reason(Job("s", "Data Analyst Intern", "Intermountain Health", "Remote", "u"), p) == "health"
     assert excluded_reason(Job("s", "Product Intern", "Tiny Co", "Denver", "u"), p) == ""
+
+
+def test_finance_companies_skipped_fintech_kept():
+    from sosuke.filters import excluded_company
+    p = Preferences()
+    assert excluded_company(Job("s", "Product Intern", "PIMCO", "Austin, TX", "u"), p) == "pimco"
+    assert excluded_company(Job("s", "Data Intern", "EP Wealth Advisors", "Denver", "u"), p) == "wealth advisors"
+    assert excluded_company(Job("s", "Product Intern", "Q2", "Austin, TX", "u"), p) == ""
+    assert excluded_company(Job("s", "PM Intern", "Stripe", "Remote", "u"), p) == ""
+
+
+def test_duplicate_listings_merge():
+    from sosuke.filters import merge_duplicates
+    a = Job("simplify", "Software Engineer Intern - Product", "Palantir", "Denver, CO",
+            "https://jobs.lever.co/palantir/abc", terms="Summer 2027")
+    b = Job("lever", "Software Engineer, Internship - Product", "Palantir", "Denver, CO",
+            "https://jobs.lever.co/palantir/abc", description="Full description here")
+    c = Job("greenhouse", "Other Intern", "Palantir", "Denver, CO", "https://jobs.lever.co/palantir/xyz")
+    out = merge_duplicates([a, b, c])
+    assert len(out) == 2
+    assert out[0].source == "lever" and out[0].terms == "Summer 2027"
+
+
+def test_duplicates_match_greenhouse_job_numbers():
+    from sosuke.filters import merge_duplicates
+    a = Job("simplify", "Product Manager Intern", "Cloudflare", "Austin, TX",
+            "https://boards.greenhouse.io/cloudflare/jobs/8274790?gh_jid=8274790")
+    b = Job("greenhouse", "Product Manager Intern (2027) - Austin, TX", "Cloudflare", "In-Office",
+            "https://job-boards.greenhouse.io/cloudflare/jobs/8274790", description="Full text")
+    other = Job("greenhouse", "Data Intern", "Pinterest", "Remote", "https://www.pinterestcareers.com/jobs/?gh_jid=1")
+    other2 = Job("greenhouse", "PM Intern", "Pinterest", "Remote", "https://www.pinterestcareers.com/jobs/?gh_jid=2")
+    out = merge_duplicates([a, b, other, other2])
+    assert len(out) == 3 and out[0].source == "greenhouse"

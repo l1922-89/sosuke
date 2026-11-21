@@ -5,7 +5,7 @@ import datetime as dt
 
 import streamlit as st
 
-from . import db, maccalendar, macreminders as mac
+from .. import db, maccalendar, macreminders as mac
 
 ORDER = ["Interview", "Applied", "Saved", "Offer", "Hidden"]
 SAVED = ["Saved", "Hidden"]
@@ -124,7 +124,7 @@ def _calendar_export(conn):
     if not items:
         st.caption("Add an apply-by, follow-up or interview date above and it can go on your calendar.")
         return
-    from .ics import _CRLF
+    from ..ics import _CRLF
     events = []
     for key, it in items.items():
         day, _, tm = it["due"].partition("T")
