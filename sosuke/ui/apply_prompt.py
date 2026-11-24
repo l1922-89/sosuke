@@ -15,7 +15,8 @@ if (P.__sosukeVis) D.removeEventListener('visibilitychange', P.__sosukeVis);
 P.__sosukeClick = (e) => {
   const a = e.target.closest && e.target.closest('a[data-apply-id]');
   if (!a) return;
-  const b = D.querySelector('.st-key-op_' + a.dataset.applyId + ' button');
+  // Feed cards use key op_<id>; chat cards op_<id>_<n>. Either records the click.
+  const b = D.querySelector('[class*="st-key-op_' + a.dataset.applyId + '"] button');
   if (b) setTimeout(() => b.click(), 50);   // record it; the link itself opens normally
 };
 P.__sosukeVis = () => {

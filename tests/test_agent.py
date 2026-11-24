@@ -1,0 +1,136 @@
+"""Agent tools and the tool-calling loop, without a real model."""
+import datetime as dt
+import json
+
+import pytest
+
+from sosuke import agent, db
+from sosuke.models import Job
+from sosuke.profile import Preferences
+from tests.test_matcher import RESUME
+
+TODAY = dt.date.today().isoformat()
+OLD = (dt.date.today() - dt.timedelta(days=40)).isoformat()
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    conn = db.connect(tmp_path / "t.db")
+    db.save_jobs(conn, [
+        Job("t", "Product Analyst Intern", "Amplify", "Remote - US", "https://a.example/1", remote=True,
+            description="SQL, Excel and Tableau dashboards; A/B testing with the product team.", posted=TODAY),
+        Job("t", "Product Management Intern", "Tiny Co", "Denver, CO", "https://b.example/2",
+            description="Write user stories in Jira, work in Agile sprints.", posted=OLD),
+        Job("t", "Data Analyst Intern", "Remote Inc", "Remote", "https://c.example/3", remote=True,
+            description="Python, Spark and Kafka pipelines on AWS.", posted=TODAY),
+    ])
+    p = Preferences(skills=["sql", "excel", "tableau", "jira", "agile", "python", "a/b testing"], grad_year=2028)
+    return agent.Context.build(conn, p, RESUME, model="test")
+
+
+def test_search_filters_and_numbers(ctx):
+    r = agent.search_jobs(ctx, keywords="analyst internships", location="remote", posted_within_days=7)
+    assert [j["company"] for j in r["jobs"]] == ["Amplify", "Remote Inc"]  # best fit first
+    assert r["jobs"][0]["ref"] == 1 and "fit_score" in r["jobs"][0]
+    assert ctx.attachments[-1] == {"type": "jobs", "ids": ctx.last_results}
+    assert agent.search_jobs(ctx, location="home")["jobs"][0]["company"] == "Tiny Co"
+
+
+def test_resolve_job_by_number_id_and_words(ctx):
+    agent.search_jobs(ctx, keywords="analyst")
+    second = ctx.by_id(ctx.last_results[1])
+    assert agent.resolve_job(ctx, "2") is second
+    assert agent.resolve_job(ctx, "2nd") is second
+    assert agent.resolve_job(ctx, second.id) is second
+    assert agent.resolve_job(ctx, "Tiny Co product").company == "Tiny Co"
+    assert agent.resolve_job(ctx, "nonexistent company xyz") is None
+
+
+def test_explain_save_applied(ctx):
+    r = agent.explain_score(ctx, "Amplify")
+    assert r["score"] > 0 and "sql" in r["skills_you_have_that_it_wants"]
+    agent.save_job(ctx, "Tiny Co")
+    agent.mark_applied(ctx, "Amplify")
+    statuses = {ctx.by_id(k).company: v["status"] for k, v in db.statuses(ctx.conn).items()}
+    assert statuses == {"Tiny Co": "Saved", "Amplify": "Applied"}
+    assert agent.upcoming_dates(ctx)["upcoming"][0]["what"] == "Follow up: Amplify — Product Analyst Intern"
+    assert "error" in agent.save_job(ctx, "nobody")
+
+
+def test_skill_gaps(ctx):
+    gaps = {g["skill"] for g in agent.skill_gaps(ctx)["skills_to_learn"]}
+    assert {"spark", "aws"} <= gaps and "sql" not in gaps
+
+
+def test_run_tool_survives_bad_calls(ctx):
+    assert "error" in agent.run_tool(ctx, "nope", {})
+    assert "error" in agent.run_tool(ctx, "search_jobs", {"bogus": 1})
+
+
+def test_no_resume_means_no_scores_but_search_works(tmp_path):
+    conn = db.connect(tmp_path / "t.db")
+    db.save_jobs(conn, [Job("t", "Product Manager Intern", "Acme", "Denver, CO", "https://x.example/1")])
+    c = agent.Context.build(conn, Preferences(), "", model="t")
+    r = agent.search_jobs(c)
+    assert r["jobs"][0]["company"] == "Acme" and "No resume" in r["note"]
+    assert "error" in agent.explain_score(c, "Acme")
+
+
+def _fake_model(script):
+    """A chat_fn that replays scripted rounds: each round is (text, [tool calls])."""
+    rounds = iter(script)
+    seen = []
+
+    def chat(model, messages, tools):
+        seen.append([m["role"] for m in messages])
+        text, calls = next(rounds)
+        for word in text.split(" "):
+            yield {"message": {"content": word + " ", "tool_calls": None}}
+        if calls:
+            yield {"message": {"content": "", "tool_calls": [
+                {"function": {"name": n, "arguments": a}} for n, a in calls]}}
+    return chat, seen
+
+
+def test_respond_runs_tools_then_answers(ctx):
+    chat, seen = _fake_model([
+        ("", [("search_jobs", {"keywords": "analyst", "location": "remote"})]),
+        ("Here are 2 remote analyst internships.", []),
+    ])
+    turn = agent.Turn()
+    labels = []
+    out = "".join(agent.respond(ctx, [{"role": "user", "content": "remote analyst?"}], chat_fn=chat,
+                                status=labels.append, turn=turn))
+    assert "2 remote analyst internships" in out
+    assert turn.tools_used == ["search_jobs"] and labels == ["Searching your feed…"]
+    assert seen[1][-1] == "tool"  # the tool result went back to the model
+    assert len(ctx.last_results) == 2
+
+
+def test_respond_stops_runaway_tool_loops(ctx):
+    chat, _ = _fake_model([("", [("upcoming_dates", {})])] * agent.MAX_TOOL_ROUNDS)
+    out = "".join(agent.respond(ctx, [{"role": "user", "content": "hi"}], chat_fn=chat))
+    assert "Stopped after several tool steps" in out
+
+
+def test_system_prompt_has_profile_and_rules(ctx):
+    sp = agent.system_prompt(ctx)
+    assert "2028" in sp and "Never make up" in sp and "Amplify" in sp
+    assert json.dumps(agent.SCHEMAS)  # schemas are valid JSON
+    assert {s["function"]["name"] for s in agent.SCHEMAS} == set(agent.TOOLS)
+
+
+def test_search_widens_instead_of_returning_nothing(ctx):
+    r = agent.search_jobs(ctx, keywords="product", location="home", posted_within_days=7)
+    assert r["jobs"][0]["company"] == "Tiny Co" and "older postings" in r["summary"]
+    r = agent.search_jobs(ctx, keywords="analyst underwater-basketweaving")
+    assert r["jobs"] and "some of those words" in r["summary"]
+
+
+def test_ordinals_pronouns_and_memory(ctx):
+    agent.search_jobs(ctx, keywords="analyst")
+    assert agent.resolve_job(ctx, "the second one").id == ctx.last_results[1]
+    assert agent.resolve_job(ctx, "it").id == ctx.last_results[1]   # remembered
+    assert agent.resolve_job(ctx, "top").id == ctx.last_results[0]
+    fresh = agent.Context.build(ctx.conn, ctx.prefs, ctx.resume_text, model="t")
+    assert agent.resolve_job(fresh, "it") is not None                # nothing discussed: top match

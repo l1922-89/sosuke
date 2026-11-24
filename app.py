@@ -52,7 +52,7 @@ with tab_resume:
 with tab_letter:
     docs.letter_tab(conn, all_jobs, all_scores, prefs().name)
 with tab_chat:
-    chat.render()
+    chat.render(all_scores)
 with tab_profile:
     profile.render()
 if goto := st.session_state.pop("goto_tab", None):

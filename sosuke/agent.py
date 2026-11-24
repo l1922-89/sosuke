@@ -1,0 +1,465 @@
+"""The chat agent: a local model that can use Sōsuke's own tools.
+
+The model (through Ollama) decides when to call a tool; Sōsuke runs it on your
+real jobs, profile and documents and hands back the result. Facts about jobs
+always come from tools, never from the model's memory.
+
+Tools
+-----
+search_jobs        find internships (keywords, location, recency, fit, sort)
+explain_score      why a job got its fit score
+save_job           put a job on the Saved tab
+mark_applied       move a job to the Applied tab
+tailor_resume      rewrite your resume for one job (honesty checks included)
+write_cover_letter write a cover letter for one job in your voice
+upcoming_dates     apply-by, follow-up and interview dates coming up
+skill_gaps         the skills missing most often across your best matches
+"""
+from __future__ import annotations
+
+import collections
+import datetime as dt
+import json
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+
+from . import db, matcher
+from .filters import apply_filters
+from .models import Job
+from .profile import Preferences
+
+MAX_TOOL_ROUNDS = 5
+LOCATIONS = {"home": "home", "remote": "remote", "relocation": "other"}
+
+
+# ---------------------------------------------------------------- context
+@dataclass
+class Context:
+    """Everything the tools can see. Built fresh for each chat turn."""
+
+    conn: object
+    prefs: Preferences
+    resume_text: str
+    jobs: list[Job] = field(default_factory=list)
+    scores: dict = field(default_factory=dict)
+    last_results: list[str] = field(default_factory=list)  # job ids from the last search, for "the second one"
+    model: str = ""
+    last_job: str = ""  # the job talked about most recently, for "it"
+    attachments: list[dict] = field(default_factory=list)  # job cards / documents to show under the reply
+
+    @classmethod
+    def build(cls, conn, prefs: Preferences, resume_text: str, last_results=None, model: str = "",
+              last_job: str = "") -> "Context":
+        jobs = apply_filters(db.load_jobs(conn), prefs)
+        scores = matcher.score_jobs(jobs, resume_text, prefs)
+        return cls(conn, prefs, resume_text, jobs, scores, list(last_results or []), model, last_job=last_job)
+
+    def by_id(self, job_id: str) -> Job | None:
+        return next((j for j in self.jobs if j.id == job_id), None) or db.get_job(self.conn, job_id)
+
+
+def _brief(ctx: Context, j: Job, n: int | None = None) -> dict:
+    m = ctx.scores.get(j.id)
+    out = {"ref": n, "id": j.id, "company": j.company, "title": j.title, "location": j.location,
+           "where": {"home": "home area", "remote": "remote", "other": "relocation"}[j.location_group],
+           "posted": (j.posted or "")[:10], "apply_url": j.apply_url}
+    if m:
+        out |= {"fit_score": m.score, "fit": m.band}
+    if j.relocation_quote:
+        out["relocation_help"] = j.relocation_quote
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
+ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7,
+            "eighth": 8, "ninth": 9, "tenth": 10, "top": 1, "best": 1, "last": -1}
+PRONOUNS = {"it", "that", "that one", "this", "this one", "that job", "this job", "same", "the same one", ""}
+
+
+def resolve_job(ctx: Context, ref) -> Job | None:
+    """Find the job the user means and remember it for "it" next time.
+
+    Accepts an id, a number or ordinal from the last search ("2", "2nd", "the second one", "top"),
+    "it"/"that one" (the job last talked about), or company/title words.
+    """
+    j = _resolve(ctx, "" if ref is None else str(ref).strip())
+    if j is not None:
+        ctx.last_job = j.id
+    return j
+
+
+def _resolve(ctx: Context, ref: str) -> Job | None:
+    low = ref.lower().strip(" .?!")
+    if low in PRONOUNS or re.fullmatch(r"(the )?(job|role|one|posting)", low):
+        if ctx.last_job:
+            return ctx.by_id(ctx.last_job)
+        low = "first"  # nothing discussed yet: assume the top result
+    if (j := ctx.by_id(ref)) is not None:
+        return j
+    m = re.search(r"#?\b(\d{1,2})(st|nd|rd|th)?\b", low) if len(low) <= 20 else None
+    n = int(m.group(1)) if m else next((v for w, v in ORDINALS.items() if re.search(rf"\b{w}\b", low)), None)
+    if n is not None:
+        pool = ctx.last_results or [j.id for j in _ranked(ctx)]
+        i = n - 1 if n > 0 else len(pool) - 1
+        if 0 <= i < len(pool):
+            return ctx.by_id(pool[i])
+    words = [w for w in re.findall(r"[a-z0-9]+", ref.lower()) if len(w) > 1 and w not in {"the", "at", "job", "role"}]
+    if not words:
+        return None
+    pool = [ctx.by_id(i) for i in ctx.last_results] + ctx.jobs
+    best, best_hits = None, 0
+    for j in pool:
+        if j is None:
+            continue
+        text = f"{j.company} {j.title} {j.location}".lower()
+        hits = sum(w in text for w in words)
+        if hits > best_hits:
+            best, best_hits = j, hits
+    return best if best_hits >= max(1, len(words) // 2) else None
+
+
+def _ranked(ctx: Context) -> list[Job]:
+    return sorted(ctx.jobs, key=lambda j: (ctx.scores[j.id].score if j.id in ctx.scores else 0, j.posted or ""),
+                  reverse=True)
+
+
+# ---------------------------------------------------------------- tools
+_STOP = {"internship", "internships", "intern", "interns", "job", "jobs", "role", "roles", "position", "positions",
+         "a", "an", "the", "for", "in", "me", "find", "show", "any", "some", "with", "and", "or", "remote", "posted",
+         "this", "week", "today", "month", "new", "recent", "latest", "best", "top", "my", "matches"}
+
+
+def _matching(ctx: Context, words: list[str], need: int, location: str, days, min_fit) -> list[Job]:
+    tracked = db.statuses(ctx.conn)
+    out = []
+    for j in ctx.jobs:
+        if tracked.get(j.id, {}).get("status") == "Hidden":
+            continue
+        if location in LOCATIONS and j.location_group != LOCATIONS[location]:
+            continue
+        text = f"{j.title} {j.title} {j.company} {j.location} {j.description}".lower()
+        if words and sum(w in text for w in words) < need:
+            continue
+        if days:
+            try:
+                age = (dt.date.today() - dt.date.fromisoformat((j.posted or "")[:10])).days
+            except ValueError:
+                continue
+            if age > int(days):
+                continue
+        m = ctx.scores.get(j.id)
+        if min_fit and m and m.score < int(min_fit):
+            continue
+        out.append(j)
+    return out
+
+
+def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_within_days: int | None = None,
+                min_fit_score: int | None = None, sort: str = "match", limit: int = 5) -> dict:
+    words = [w for w in re.findall(r"[a-z0-9+#/&.-]+", (keywords or "").lower()) if w not in _STOP]
+    out = _matching(ctx, words, len(words), location, posted_within_days, min_fit_score)
+    relaxed = ""
+    # Nothing found: widen step by step and say what changed, rather than answer "none".
+    if not out and posted_within_days:
+        out = _matching(ctx, words, len(words), location, None, min_fit_score)
+        relaxed = f"Nothing was posted in the last {posted_within_days} days, so these are older postings."
+    if not out and len(words) > 1:
+        out = _matching(ctx, words, 1, location, posted_within_days, min_fit_score) or \
+            _matching(ctx, words, 1, location, None, min_fit_score)
+        relaxed = f"No job had all of '{' '.join(words)}', so these match some of those words."
+    if not out and location != "any":
+        out = _matching(ctx, words, 1 if words else 0, "any", None, min_fit_score)
+        relaxed = f"No {location} jobs matched, so these are from any location."
+    if sort == "newest" or not ctx.scores:
+        out.sort(key=lambda j: j.posted or "", reverse=True)
+    else:
+        out.sort(key=lambda j: (ctx.scores[j.id].score if j.id in ctx.scores else 0, j.posted or ""), reverse=True)
+    limit = max(1, min(int(limit or 5), 10))
+    picked = out[:limit]
+    ctx.last_results = [j.id for j in picked]
+    ctx.attachments.append({"type": "jobs", "ids": ctx.last_results})
+    if picked:
+        ctx.last_job = picked[0].id
+    summary = (f"Found {len(out)} matching internships; showing the top {len(picked)}." if picked
+               else "No internships in the feed match, even after widening the search.")
+    return {"summary": " ".join(x for x in (summary, relaxed) if x), "total_matching": len(out),
+            "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked, 1)],
+            "note": "" if ctx.scores else "No resume uploaded yet, so there are no fit scores."}
+
+
+def explain_score(ctx: Context, job: str) -> dict:
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}. Search first, then refer to it by number."}
+    m = ctx.scores.get(j.id)
+    if m is None:
+        return {"job": _brief(ctx, j), "error": "No fit score: upload a resume on the Profile tab first."}
+    ctx.attachments.append({"type": "jobs", "ids": [j.id]})
+    summary = (f"{j.company}'s {j.title} scored {m.score} ({m.band}). {m.reason}")
+    return {"summary": summary, "job": _brief(ctx, j), "score": m.score, "band": m.band,
+            "skills_you_have_that_it_wants": m.matched, "skills_it_wants_you_lack": m.missing,
+            "requirement_flags": m.flags,
+            "how_scores_work": "60% meaning match (text similarity, skill overlap, role fit), "
+                               "25% must-haves (degree level, graduation year), 15% location and freshness"}
+
+
+def save_job(ctx: Context, job: str) -> dict:
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}."}
+    db.set_status(ctx.conn, j.id, "Saved")
+    return {"saved": _brief(ctx, j), "where": "Saved tab"}
+
+
+def mark_applied(ctx: Context, job: str) -> dict:
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}."}
+    follow = (dt.date.today() + dt.timedelta(days=7)).isoformat()
+    db.set_status(ctx.conn, j.id, "Applied", remind_on=follow)
+    db.clear_opened(ctx.conn, j.id)
+    return {"applied": _brief(ctx, j), "follow_up_on": follow, "where": "Applied tab"}
+
+
+def _job_text(ctx: Context, j: Job) -> str:
+    text = (j.description or "").strip()
+    if not text:
+        from . import descriptions
+        text = descriptions.text_for(j.url)
+        if text:
+            ctx.conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (text, j.id))
+            ctx.conn.commit()
+    return text
+
+
+def tailor_resume(ctx: Context, job: str, request: str = "") -> dict:
+    from . import ats, resumetailor as rt
+
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}."}
+    if not ctx.resume_text.strip():
+        return {"error": "No resume uploaded yet (Profile tab)."}
+    jd = _job_text(ctx, j)
+    if not jd:
+        return {"error": "Couldn't read this posting. Use the Resume tab and paste the description."}
+    new = rt.tailor_resume(ctx.model, ctx.resume_text, jd, [], request or "")
+    before, after = ats.analyze_text(ctx.resume_text, jd), ats.analyze_text(new, jd)
+    unbacked = rt.added_claims(new, ctx.resume_text, jd, [])
+    ctx.attachments.append({"type": "document", "kind": "resume", "job_id": j.id, "body": new,
+                            "name": f"{j.company} — {j.title}"})
+    return {"summary": f"Tailored the resume for {j.company}'s {j.title}: keyword match "
+                       f"{round(before['overall_score'])} → {round(after['overall_score'])}. It's attached below.",
+            "job": _brief(ctx, j), "match_before": round(before["overall_score"]),
+            "match_after": round(after["overall_score"]),
+            "still_missing": [k["keyword"] for k in after["missing_keywords"]][:8],
+            "check_before_using": unbacked,
+            "shown_to_user": "The full tailored resume is attached under this reply with download and save buttons."}
+
+
+def write_cover_letter(ctx: Context, job: str, request: str = "") -> dict:
+    from . import coverletter as cl
+    from .ui.docs import CL_EXAMPLE
+
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}."}
+    if not ctx.resume_text.strip():
+        return {"error": "No resume uploaded yet (Profile tab)."}
+    jd = _job_text(ctx, j)
+    if not jd:
+        return {"error": "Couldn't read this posting. Use the Cover letter tab and paste the description."}
+    template = db.get_setting(ctx.conn, "cl_template", "") or CL_EXAMPLE
+    voice = db.get_setting(ctx.conn, "cl_voice", "")
+    letter = cl.write_letter_from_template(ctx.model, ctx.resume_text, jd, template, j.company, j.title, "", voice)
+    if request.strip():
+        letter = cl.revise_letter(ctx.model, letter, request, ctx.resume_text, jd, voice)
+    ctx.attachments.append({"type": "document", "kind": "letter", "job_id": j.id, "body": letter,
+                            "name": f"{j.company} — {j.title}"})
+    return {"summary": f"Wrote a {len(letter.split())}-word cover letter for {j.company}'s {j.title}. "
+                       "It's attached below.", "job": _brief(ctx, j), "words": len(letter.split()),
+            "mentions_skills_not_on_resume": cl.unbacked_skills(letter, ctx.resume_text, jd),
+            "shown_to_user": "The full letter is attached under this reply with download and save buttons."}
+
+
+def upcoming_dates(ctx: Context, days: int = 14) -> dict:
+    from . import macreminders as mac
+
+    today = dt.date.today()
+    items = mac.desired_items(ctx.conn, {"apply", "fu", "st"}, today)
+    out = []
+    for it in items.values():
+        d = dt.date.fromisoformat(it["due"][:10])
+        if d <= today + dt.timedelta(days=int(days or 14)):
+            out.append({"what": it["name"], "when": it["due"][:16].replace("T", " "), "days_away": (d - today).days})
+    out.sort(key=lambda x: x["when"])
+    counts = collections.Counter(v["status"] for v in db.statuses(ctx.conn).values())
+    return {"upcoming": out, "tracked": dict(counts)}
+
+
+def skill_gaps(ctx: Context, **_ignored) -> dict:
+    top_n = 30  # always look across the best 30; models pass top_n=1 for "one skill"
+    if not ctx.scores:
+        return {"error": "Upload a resume first so Sōsuke knows which skills you have."}
+    best = sorted(ctx.jobs, key=lambda j: -ctx.scores[j.id].score)[:top_n]
+    counts = collections.Counter(s for j in best for s in ctx.scores[j.id].missing)
+    top = counts.most_common(8)
+    summary = (f"The user does NOT have '{top[0][0]}' on their resume, and {top[0][1]} of their "
+               f"{len(best)} best-matching jobs ask for it, so learning '{top[0][0]}' would open up the most jobs. "
+               "Next most useful: " + ", ".join(f"'{s}' ({n} jobs)" for s, n in top[1:4]) + "."
+               if top else "Your best matches don't list any skills you're missing.")
+    return {"summary": summary, "looked_at": len(best),
+            "skills_to_learn": [{"skill": s, "jobs_asking": n} for s, n in top]}
+
+
+TOOLS: dict[str, Callable] = {f.__name__: f for f in (
+    search_jobs, explain_score, save_job, mark_applied, tailor_resume, write_cover_letter, upcoming_dates, skill_gaps)}
+
+_JOB = {"type": "string", "description": "The job: its number from the last search (e.g. '2'), 'it' for the "
+                                         "job just discussed, or company and title words (e.g. 'Amplify product')."}
+SCHEMAS = [
+    {"type": "function", "function": {
+        "name": "search_jobs",
+        "description": "Search the user's internship feed (already limited to their fields, Summer 2027, and "
+                       "Denver/Boulder/Austin, remote, or relocation). Use for any request to find or list jobs.",
+        "parameters": {"type": "object", "properties": {
+            "keywords": {"type": "string", "description": "Words that must appear, e.g. 'analyst', 'fintech SQL'."},
+            "location": {"type": "string", "enum": ["any", "home", "remote", "relocation"]},
+            "posted_within_days": {"type": "integer", "description": "1 = today, 7 = this week, 30 = this month."},
+            "min_fit_score": {"type": "integer"},
+            "sort": {"type": "string", "enum": ["match", "newest"]},
+            "limit": {"type": "integer", "description": "How many to show, 1-10 (default 5)."}}}}},
+    {"type": "function", "function": {
+        "name": "explain_score", "description": "Explain a job's fit score: matched skills, missing skills, flags.",
+        "parameters": {"type": "object", "properties": {"job": _JOB}, "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "save_job", "description": "Save a job to the user's Saved tab.",
+        "parameters": {"type": "object", "properties": {"job": _JOB}, "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "mark_applied", "description": "Mark a job as applied (moves it to the Applied tab). Only when "
+                                               "the user says they applied.",
+        "parameters": {"type": "object", "properties": {"job": _JOB}, "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "tailor_resume", "description": "Rewrite the user's resume for one job. Takes a minute or two.",
+        "parameters": {"type": "object", "properties": {
+            "job": _JOB, "request": {"type": "string", "description": "Extra instructions, e.g. 'one page'."}},
+            "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "write_cover_letter", "description": "Write a cover letter for one job in the user's voice. "
+                                                     "Takes a minute or two.",
+        "parameters": {"type": "object", "properties": {
+            "job": _JOB, "request": {"type": "string", "description": "e.g. 'under 300 words'."}},
+            "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "upcoming_dates", "description": "Apply-by, follow-up and interview dates coming up, and how "
+                                                 "many jobs are saved/applied.",
+        "parameters": {"type": "object", "properties": {"days": {"type": "integer"}}}}},
+    {"type": "function", "function": {
+        "name": "skill_gaps", "description": "Which skills, if the user learned them, would open up the most of "
+                                             "their best-matching jobs.",
+        "parameters": {"type": "object", "properties": {}}}},
+]
+
+
+def run_tool(ctx: Context, name: str, args: dict) -> dict:
+    fn = TOOLS.get(name)
+    if fn is None:
+        return {"error": f"Unknown tool {name}"}
+    try:
+        return fn(ctx, **(args or {}))
+    except TypeError as e:  # model passed arguments the tool doesn't take
+        return {"error": f"Bad arguments for {name}: {e}"}
+    except RuntimeError as e:  # Ollama failures inside writing tools
+        return {"error": str(e)}
+
+
+# ---------------------------------------------------------------- prompt
+def system_prompt(ctx: Context) -> str:
+    p = ctx.prefs
+    top = sorted(ctx.jobs, key=lambda j: -(ctx.scores[j.id].score if j.id in ctx.scores else 0))[:5]
+    top_lines = "\n".join(
+        f"- {j.company}: {j.title} ({_brief(ctx, j)['where']}"
+        + (f", fit {ctx.scores[j.id].score}" if j.id in ctx.scores else "") + ")" for j in top)
+    counts = collections.Counter(v["status"] for v in db.statuses(ctx.conn).values())
+    return f"""You are Sōsuke, a warm, direct career coach inside the user's internship app. Today is {dt.date.today():%A, %B %d, %Y}.
+
+The user: {p.name or "a student"}, graduating {p.grad_year or "(unknown year)"}, pursuing a {p.degree_level}'s degree.
+Looking for: {p.season} internships in {", ".join(p.fields)}.
+Where: {", ".join(p.home_areas)}, U.S. remote, or elsewhere only with relocation help. No traditional finance, nothing handling sensitive data.
+Skills on their resume: {", ".join(p.skills[:25]) or "no resume uploaded yet"}.
+Feed right now: {len(ctx.jobs)} internships fit their preferences. Tracked: {dict(counts) or "none yet"}.
+Top matches:
+{top_lines or "- (none)"}
+
+Rules:
+- Use tools for any fact about jobs, scores, dates or documents. Never make up companies, jobs, links, scores or dates.
+- Act, don't ask: if the user says "the first one", "the second job" or "it", call the tool with that ("1", "2", "it"). Sōsuke knows which job they mean.
+- Each tool result starts with a "summary". Base your answer on it.
+- When you list jobs, number them like the tool did, give company, title, where, and fit score, then one short line on why. The app shows clickable job cards under your reply, so don't paste long links.
+- Never claim the user has a skill or experience their resume doesn't show. If they ask you to add one, say they should only add it if it's true.
+- Only call mark_applied when the user says they applied.
+- Keep answers short and practical: a few sentences or a short list. Plain language."""
+
+
+# ---------------------------------------------------------------- the loop
+@dataclass
+class Turn:
+    """What a chat turn produced, besides the streamed text."""
+
+    tools_used: list[str] = field(default_factory=list)
+    error: str = ""
+
+
+def _ollama_chat(model, messages, tools):
+    import ollama
+
+    kwargs = {"think": False} if model.startswith("qwen3") else {}
+    return ollama.chat(model=model, messages=messages, tools=tools, stream=True, **kwargs)
+
+
+def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Callable[[str], None] | None = None,
+            turn: Turn | None = None) -> Iterator[str]:
+    """Yield the reply text as it streams, running any tools the model asks for in between.
+
+    `history` is the visible conversation: [{"role": "user"|"assistant", "content": str}, ...].
+    """
+    turn = turn if turn is not None else Turn()
+    messages = [{"role": "system", "content": system_prompt(ctx)}, *history]
+    for _ in range(MAX_TOOL_ROUNDS):
+        calls, text = [], ""
+        for chunk in chat_fn(ctx.model, messages, SCHEMAS):
+            msg = chunk.message if hasattr(chunk, "message") else chunk["message"]
+            piece = (msg.content if hasattr(msg, "content") else msg.get("content")) or ""
+            if piece:
+                text += piece
+                yield piece
+            tc = msg.tool_calls if hasattr(msg, "tool_calls") else msg.get("tool_calls")
+            calls += list(tc or [])
+        if not calls:
+            return
+        messages.append({"role": "assistant", "content": text, "tool_calls": calls})
+        for c in calls:
+            fn = c.function if hasattr(c, "function") else c["function"]
+            name = fn.name if hasattr(fn, "name") else fn["name"]
+            args = fn.arguments if hasattr(fn, "arguments") else fn.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = {}
+            turn.tools_used.append(name)
+            if status:
+                status(TOOL_LABELS.get(name, name))
+            result = run_tool(ctx, name, args)
+            messages.append({"role": "tool", "tool_name": name, "content": json.dumps(result, default=str)[:6000]})
+        if text:
+            yield "\n\n"
+    yield "\n\n(Stopped after several tool steps. Try asking more specifically.)"
+
+
+TOOL_LABELS = {
+    "search_jobs": "Searching your feed…", "explain_score": "Looking at the score…", "save_job": "Saving the job…",
+    "mark_applied": "Moving it to Applied…", "tailor_resume": "Tailoring your resume (a minute or two)…",
+    "write_cover_letter": "Writing the cover letter (a minute or two)…", "upcoming_dates": "Checking your dates…",
+    "skill_gaps": "Comparing your skills with your best matches…",
+}
