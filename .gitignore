@@ -5,3 +5,8 @@ __pycache__/
 /data/
 .streamlit/secrets.toml
 .DS_Store
+
+# Claude Code files stay local, never on GitHub
+CLAUDE.md
+CLAUDE.local.md
+.claude/
