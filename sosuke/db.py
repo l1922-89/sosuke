@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS opened (     -- Apply links you clicked but haven't c
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 """
 
-STATUSES = ["Saved", "Applied", "Interview", "Offer", "Hidden"]
+STATUSES = ["Saved", "Applied", "Interview", "Offer", "Rejected", "Hidden"]
+SENT = {"Applied", "Interview", "Offer", "Rejected"}  # statuses that mean you applied
 
 COLS = ["source", "title", "company", "location", "url", "description", "posted", "remote", "terms"]
 
@@ -60,6 +61,12 @@ def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
     if "terms" not in cols:  # databases made before the terms column existed
         conn.execute("ALTER TABLE jobs ADD COLUMN terms TEXT DEFAULT ''")
+    tcols = {r[1] for r in conn.execute("PRAGMA table_info(job_status)")}
+    if "applied_on" not in tcols:  # the day you applied, for the Applied dashboard
+        conn.execute("ALTER TABLE job_status ADD COLUMN applied_on TEXT")
+        conn.execute("UPDATE job_status SET applied_on = date(updated) WHERE status IN "
+                     "('Applied', 'Interview', 'Offer', 'Rejected')")
+        conn.commit()
     return conn
 
 
@@ -108,8 +115,11 @@ def set_status(conn, job_id: str, status: str | None, **fields) -> None:
             raise ValueError(f"Unknown status {status!r}")
         conn.execute("INSERT INTO job_status (job_id, status) VALUES (?, ?) ON CONFLICT(job_id) "
                      "DO UPDATE SET status = excluded.status, updated = datetime('now')", (job_id, status))
+        if status in SENT:
+            conn.execute("UPDATE job_status SET applied_on = date('now', 'localtime') "
+                         "WHERE job_id = ? AND applied_on IS NULL", (job_id,))
         for k, v in fields.items():
-            if k not in {"remind_on", "interview_on", "interview_time", "notes"}:
+            if k not in {"remind_on", "interview_on", "interview_time", "notes", "applied_on"}:
                 raise ValueError(k)
             conn.execute(f"UPDATE job_status SET {k} = ? WHERE job_id = ?", (v, job_id))
     conn.commit()

@@ -53,12 +53,16 @@ def _job_cards(conn, ids: list[str], scores: dict, key: str) -> None:
 
 
 def _document(conn, doc: dict, key: str) -> None:
-    kind = "Resume" if doc["kind"] == "resume" else "Cover letter"
+    kind = {"resume": "Resume", "prep": "Interview prep"}.get(doc["kind"], "Cover letter")
     with st.expander(f"{kind} for {doc['name']}", expanded=True):
-        st.text(doc["body"])
+        st.markdown(doc["body"]) if doc["kind"] == "prep" else st.text(doc["body"])
         c = st.columns(3)
         stem = cl.file_name(*doc["name"].split(" — ", 1)) if " — " in doc["name"] else "Document.pdf"
-        if doc["kind"] == "resume":
+        if doc["kind"] == "prep":
+            stem = stem.replace("Cover_Letter_", "Interview_prep_").replace(".pdf", ".md")
+            c[0].download_button("Download", doc["body"].encode(), stem, "text/markdown", key=f"dlm_{key}",
+                                 width="stretch")
+        elif doc["kind"] == "resume":
             stem = stem.replace("Cover_Letter_", "Resume_")
             c[0].download_button("Download Word", rt.to_docx(doc["body"]), stem.replace(".pdf", ".docx"),
                                  key=f"dlw_{key}", width="stretch")

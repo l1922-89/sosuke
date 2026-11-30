@@ -12,8 +12,9 @@ save_job           put a job on the Saved tab
 mark_applied       move a job to the Applied tab
 tailor_resume      rewrite your resume for one job (honesty checks included)
 write_cover_letter write a cover letter for one job in your voice
-upcoming_dates     apply-by, follow-up and interview dates coming up
+upcoming_dates     dates coming up, follow-ups due, and your application numbers
 skill_gaps         the skills missing most often across your best matches
+interview_prep     likely questions, your stories, what to brush up on
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from . import db, enrich
+from . import db, enrich, llm
 from .models import Job
 from .profile import Preferences
 
@@ -280,6 +281,32 @@ def write_cover_letter(ctx: Context, job: str, request: str = "") -> dict:
             "shown_to_user": "The full letter is attached under this reply with download and save buttons."}
 
 
+def interview_prep(ctx: Context, job: str) -> dict:
+    from . import interview
+
+    j = resolve_job(ctx, job)
+    if j is None:
+        return {"error": f"Couldn't find a job matching {job!r}."}
+    m = ctx.scores.get(j.id) or matcher_match(ctx, j)
+    missing = m.missing if m else []
+    try:
+        body = interview.write(j, ctx.resume_text, missing, ctx.model or llm.DEFAULT_MODEL)
+    except RuntimeError:
+        body = interview.basic(j, ctx.resume_text, missing)
+    ctx.attachments.append({"type": "document", "kind": "prep", "job_id": j.id, "body": body,
+                            "name": f"{j.company} — {j.title}"})
+    return {"summary": f"Wrote an interview prep sheet for {j.company}'s {j.title}: likely questions, which "
+                       "resume experience answers each, skills to brush up on, and questions to ask. "
+                       "It's attached below.", "job": _brief(ctx, j), "brush_up_on": missing[:5]}
+
+
+def matcher_match(ctx: Context, j: Job):
+    """Score a tracked job that isn't in the feed any more (for example, an older application)."""
+    from . import matcher
+
+    return matcher.score_jobs([j], ctx.resume_text, ctx.prefs).get(j.id) if ctx.resume_text.strip() else None
+
+
 def upcoming_dates(ctx: Context, days: int = 14) -> dict:
     from . import macreminders as mac
 
@@ -291,8 +318,15 @@ def upcoming_dates(ctx: Context, days: int = 14) -> dict:
         if d <= today + dt.timedelta(days=int(days or 14)):
             out.append({"what": it["name"], "when": it["due"][:16].replace("T", " "), "days_away": (d - today).days})
     out.sort(key=lambda x: x["when"])
+    from . import tracking
+
     counts = collections.Counter(v["status"] for v in db.statuses(ctx.conn).values())
-    return {"upcoming": out, "tracked": dict(counts)}
+    todo = [n.text for n in tracking.nudges(ctx.conn, today)]
+    sm = tracking.summary(ctx.conn, today)
+    summary = (f"{len(out)} dates in the next {int(days or 14)} days. " +
+               (f"To do now: {' '.join(todo)} " if todo else "Nothing overdue. ") +
+               f"Applied to {sm.applied} so far, {sm.interviews} interviews, response rate {sm.response_rate}%.")
+    return {"summary": summary, "upcoming": out, "to_do_now": todo, "tracked": dict(counts)}
 
 
 def skill_gaps(ctx: Context, **_ignored) -> dict:
@@ -311,7 +345,8 @@ def skill_gaps(ctx: Context, **_ignored) -> dict:
 
 
 TOOLS: dict[str, Callable] = {f.__name__: f for f in (
-    search_jobs, explain_score, save_job, mark_applied, tailor_resume, write_cover_letter, upcoming_dates, skill_gaps)}
+    search_jobs, explain_score, save_job, mark_applied, tailor_resume, write_cover_letter, upcoming_dates, skill_gaps,
+    interview_prep)}
 
 _JOB = {"type": "string", "description": "The job: its number from the last search (e.g. '2'), 'it' for the "
                                          "job just discussed, or company and title words (e.g. 'Amplify product')."}
@@ -348,6 +383,10 @@ SCHEMAS = [
         "parameters": {"type": "object", "properties": {
             "job": _JOB, "request": {"type": "string", "description": "e.g. 'under 300 words'."}},
             "required": ["job"]}}},
+    {"type": "function", "function": {
+        "name": "interview_prep", "description": "Write an interview prep sheet for a job: likely questions, "
+                                                 "which resume experience answers each, skills to brush up on.",
+        "parameters": {"type": "object", "properties": {"job": _JOB}, "required": ["job"]}}},
     {"type": "function", "function": {
         "name": "upcoming_dates", "description": "Apply-by, follow-up and interview dates coming up, and how "
                                                  "many jobs are saved/applied.",
@@ -460,4 +499,5 @@ TOOL_LABELS = {
     "mark_applied": "Moving it to Applied…", "tailor_resume": "Tailoring your resume (a minute or two)…",
     "write_cover_letter": "Writing the cover letter (a minute or two)…", "upcoming_dates": "Checking your dates…",
     "skill_gaps": "Comparing your skills with your best matches…",
+    "interview_prep": "Writing your interview prep (a minute or two)…",
 }
