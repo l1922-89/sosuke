@@ -30,6 +30,7 @@ from .models import Job
 from .profile import Preferences
 
 MAX_TOOL_ROUNDS = 5
+HISTORY_CHARS = 12000   # older turns are dropped so the prompt fits a small local model
 LOCATIONS = {"home": "home", "remote": "remote", "relocation": "other"}
 
 
@@ -454,6 +455,23 @@ def _ollama_chat(model, messages, tools):
     return ollama.chat(model=model, messages=messages, tools=tools, stream=True, **kwargs)
 
 
+def recent(history: list[dict], limit: int = HISTORY_CHARS) -> list[dict]:
+    """The newest messages that fit in `limit` characters (always at least the last one).
+
+    The full conversation stays on screen; only what's sent to the model is trimmed.
+    """
+    out, size = [], 0
+    for m in reversed(history):
+        size += len(m.get("content") or "")
+        if out and size > limit:
+            break
+        out.append(m)
+    out.reverse()
+    while len(out) > 1 and out[0]["role"] != "user":  # start on a user turn
+        out.pop(0)
+    return out
+
+
 def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Callable[[str], None] | None = None,
             turn: Turn | None = None) -> Iterator[str]:
     """Yield the reply text as it streams, running any tools the model asks for in between.
@@ -461,7 +479,7 @@ def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Cal
     `history` is the visible conversation: [{"role": "user"|"assistant", "content": str}, ...].
     """
     turn = turn if turn is not None else Turn()
-    messages = [{"role": "system", "content": system_prompt(ctx)}, *history]
+    messages = [{"role": "system", "content": system_prompt(ctx)}, *recent(history)]
     for _ in range(MAX_TOOL_ROUNDS):
         calls, text = [], ""
         for chunk in chat_fn(ctx.model, messages, SCHEMAS):

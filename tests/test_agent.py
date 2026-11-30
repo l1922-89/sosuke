@@ -134,3 +134,10 @@ def test_ordinals_pronouns_and_memory(ctx):
     assert agent.resolve_job(ctx, "top").id == ctx.last_results[0]
     fresh = agent.Context.build(ctx.conn, ctx.prefs, ctx.resume_text, model="t")
     assert agent.resolve_job(fresh, "it") is not None                # nothing discussed: top match
+
+
+def test_long_history_is_trimmed_for_the_model():
+    h = [{"role": "user" if i % 2 == 0 else "assistant", "content": "x" * 1000} for i in range(40)]
+    kept = agent.recent(h, limit=5000)
+    assert 1 <= len(kept) <= 5 and kept[0]["role"] == "user" and kept[-1] is h[-1]
+    assert agent.recent(h[:2]) == h[:2]
