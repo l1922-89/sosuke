@@ -20,6 +20,9 @@ from .skills import find_skills
 W_SIMILARITY, W_SKILLS, W_ROLE = 0.20, 0.25, 0.15
 W_MUST, W_PREFS = 0.25, 0.15
 SIM_FULL = 0.12  # TF-IDF cosine at or above this counts as a full similarity match
+# nomic-embed-text cosines between a resume and internship postings fall in a narrow band (≈0.58–0.70).
+EMB_LOW, EMB_FULL = 0.58, 0.68
+EMB_SHARE = 0.7  # with embeddings, similarity = 70% meaning + 30% shared words
 SKILL_CAP = 6  # a posting listing 20 tools shouldn't need all 20; 6 hits = full skill match
 
 # Role words for each field of work; titles with these are the user's target roles.
@@ -100,7 +103,7 @@ def preference_score(job: Job) -> float:
 _CACHE: dict[str, dict[str, Match]] = {}
 
 
-def _signature(jobs: list[Job], resume_text: str, prefs: Preferences) -> str:
+def _signature(jobs: list[Job], resume_text: str, prefs: Preferences, ai=None) -> str:
     import hashlib
     import json
 
@@ -108,28 +111,46 @@ def _signature(jobs: list[Job], resume_text: str, prefs: Preferences) -> str:
     h.update(resume_text.encode())
     h.update(json.dumps([prefs.skills, prefs.fields, prefs.grad_year, prefs.degree_level], default=str).encode())
     h.update(dt.date.today().isoformat().encode())  # freshness is part of the score
+    h.update(str(bool(ai and ai.resume_vec)).encode())
+    known = ai.jobs if ai else {}
     for j in jobs:
-        h.update(f"{j.id}|{len(j.description or '')}|{j.location_group}|{bool(j.relocation_quote)}".encode())
+        a = known.get(j.id)
+        h.update(f"{j.id}|{len(j.description or '')}|{j.location_group}|{bool(j.relocation_quote)}|"
+                 f"{bool(a and a.vec)}|{a.skills if a else None}".encode())
     return h.hexdigest()
 
 
-def score_jobs(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, Match]:
+def score_jobs(jobs: list[Job], resume_text: str, prefs: Preferences, ai=None) -> dict[str, Match]:
     """Score every job. Returns {job.id: Match}. Empty if there's no resume yet.
+
+    `ai` (an enrich.Store) adds what the local models found: embeddings for meaning-based
+    similarity and the skills each posting really requires. Without it, keywords only.
 
     Results are cached: the feed redraws every minute, but scores only change when
     the jobs, your resume or your profile do.
     """
     if not resume_text.strip() or not jobs:
         return {}
-    sig = _signature(jobs, resume_text, prefs)
+    sig = _signature(jobs, resume_text, prefs, ai)
     if sig not in _CACHE:
         if len(_CACHE) > 8:
             _CACHE.clear()
-        _CACHE[sig] = _score(jobs, resume_text, prefs)
+        _CACHE[sig] = _score(jobs, resume_text, prefs, ai)
     return _CACHE[sig]
 
 
-def _score(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, Match]:
+def _cos(a: list[float], b: list[float]) -> float:
+    import math
+
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b)) / (na * nb) if na and nb else 0.0
+
+
+def embedding_part(cos: float) -> float:
+    return max(0.0, min(1.0, (cos - EMB_LOW) / (EMB_FULL - EMB_LOW)))
+
+
+def _score(jobs: list[Job], resume_text: str, prefs: Preferences, ai=None) -> dict[str, Match]:
     docs = [f"{j.title} {j.title} {j.title}\n{j.description}" for j in jobs]
     vec = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, stop_words="english", max_features=20000)
     matrix = vec.fit_transform([resume_text, *docs])
@@ -139,11 +160,15 @@ def _score(jobs: list[Job], resume_text: str, prefs: Preferences) -> dict[str, M
     out = {}
     for job, sim in zip(jobs, sims):
         text = f"{job.title}\n{job.description}"
-        wanted = find_skills(text, ignore=job.company)
+        a = ai.jobs.get(job.id) if ai else None
+        # Skills the model says the posting requires; otherwise every skill word in it.
+        wanted = a.skills if a and a.skills else find_skills(text, ignore=job.company)
         matched = [s for s in wanted if s in mine]
         missing = [s for s in wanted if s not in mine]
         flags = must_have_flags(text, prefs)
         sim_part = min(1.0, sim / SIM_FULL)
+        if a and a.vec and ai.resume_vec:
+            sim_part = EMB_SHARE * embedding_part(_cos(ai.resume_vec, a.vec)) + (1 - EMB_SHARE) * sim_part
         role = W_ROLE * role_fit(job.title, prefs)
         if wanted:
             skill_part = min(1.0, len(matched) / min(len(wanted), SKILL_CAP))

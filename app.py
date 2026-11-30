@@ -8,8 +8,7 @@ import datetime as dt
 
 import streamlit as st
 
-from sosuke import db, matcher, resume, styles
-from sosuke.filters import apply_filters
+from sosuke import db, enrich, resume, styles
 from sosuke.ui import apply_prompt, chat, docs, feed, profile, tracked
 from sosuke.ui.common import get_conn, open_tab, prefs
 
@@ -31,8 +30,7 @@ if mode.button("Light mode" if dark_now else "Dark mode", key="mode_toggle",
     styles.set_appearance("Light" if dark_now else "Dark")
 
 # Jobs that fit your preferences, scored once per run (cached between runs)
-all_jobs = apply_filters(db.load_jobs(conn), prefs())
-all_scores = matcher.score_jobs(all_jobs, resume.load_text(), prefs())
+all_jobs, all_scores = enrich.jobs_and_scores(conn, prefs(), resume.load_text())
 
 apply_prompt.watch_page()
 apply_prompt.ask_if_applied()

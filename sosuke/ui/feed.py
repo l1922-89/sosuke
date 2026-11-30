@@ -8,8 +8,7 @@ import time
 
 import streamlit as st
 
-from .. import db, matcher, resume, scheduler
-from ..filters import apply_filters
+from .. import db, enrich, matcher, resume, scheduler
 from .common import GROUPS, background_checks, follow_up_date, get_conn, prefs, secrets
 from .tracked import APPLIED
 
@@ -140,8 +139,7 @@ def live_feed(status):
         mins = int((time.time() - status.last_check) // 60)
         checked = f"last checked {'just now' if mins < 1 else f'{mins} min ago'} · {status.last_new} new"
 
-    jobs = apply_filters(db.load_jobs(conn), prefs_)
-    scores = matcher.score_jobs(jobs, resume.load_text(), prefs_)
+    jobs, scores = enrich.jobs_and_scores(conn, prefs_, resume.load_text())
     tracked = {k: v["status"] for k, v in db.statuses(conn).items()}
 
     with st.container(border=True):

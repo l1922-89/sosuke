@@ -6,8 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import db, descriptions, fetcher
-from .filters import apply_filters
+from . import db, descriptions, enrich, fetcher
 from .profile import Preferences
 
 log = logging.getLogger("sosuke.scheduler")
@@ -33,7 +32,11 @@ def check_once(status: Status, secrets: dict | None = None) -> None:
         _, new = fetcher.refresh(conn, prefs, secrets)
         status.last_new = new
         # Read posting pages for matching jobs that came without a description.
-        descriptions.fill(conn, apply_filters(db.load_jobs(conn), prefs))
+        shown, maybe = enrich.candidates(db.load_jobs(conn), prefs)
+        descriptions.fill(conn, shown)
+        descriptions.fill(conn, maybe, limit=40)  # out-of-area jobs: look for relocation help
+        # Let the local models read new jobs (skills, relocation, meaning). Skips if Ollama is off.
+        enrich.run(conn, prefs)
         conn.close()
         status.last_check = time.time()
     except Exception:  # never let the background loop die

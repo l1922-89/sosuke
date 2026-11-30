@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import resume, styles
+from .. import enrich, resume, styles
 from ..profile import FIELD_KEYWORDS
-from .common import prefs as get_prefs, secrets
+from .common import get_conn, prefs as get_prefs, secrets
 
 def render() -> None:
     prefs = get_prefs()
@@ -44,6 +44,8 @@ def render() -> None:
                 prefs.save()
                 st.success("Saved. Scores update on the Job feed.")
 
+    _smart_matching(prefs)
+
     st.subheader("Preferences")
     with st.form("prefs_form"):
         name = st.text_input("Your name", prefs.name)
@@ -77,3 +79,15 @@ def render() -> None:
         st.session_state["look_sys"] = look == "Match my Mac"
         styles.set_appearance("System" if look == "Match my Mac" else look)
     st.caption("Adzuna: " + ("key found ✓" if secrets().get("ADZUNA_APP_ID") else "no key (optional)"))
+
+
+def _smart_matching(prefs) -> None:
+    """How far the local models have got reading your jobs (runs in the background check)."""
+    read, total = enrich.progress(get_conn(), prefs)
+    have = enrich._installed()
+    if enrich.EMBED_MODEL not in have:
+        st.caption("Smarter matching is off: install the embedding model with `ollama pull nomic-embed-text` "
+                   "(about 270 MB, runs on this computer). Until then, fit scores use keyword matching.")
+    elif total:
+        st.caption(f"Smarter matching: the local AI has read {read} of your {total} jobs. It reads new ones "
+                   "every 15 minutes, checking the skills each job really requires and any relocation help.")

@@ -93,8 +93,12 @@ def merge_duplicates(jobs: list[Job]) -> list[Job]:
     return [kept[k] for k in order]
 
 
-def apply_filters(jobs: list[Job], prefs: Preferences) -> list[Job]:
-    """Run every rule and return the jobs to show, with location info filled in."""
+def apply_filters(jobs: list[Job], prefs: Preferences, ai_relocation: dict[str, str] | None = None) -> list[Job]:
+    """Run every rule and return the jobs to show, with location info filled in.
+
+    `ai_relocation` holds relocation sentences the local model found (job id → quote) where the
+    keyword check found none.
+    """
     kept: list[Job] = []
     for job in jobs:
         if not is_internship(job) or not matches_season(job, prefs.season):
@@ -102,6 +106,8 @@ def apply_filters(jobs: list[Job], prefs: Preferences) -> list[Job]:
         if not matches_field(job, prefs) or excluded_reason(job, prefs) or excluded_company(job, prefs):
             continue
         group, quote = classify(job.location, job.description, prefs.home_areas, job.remote, job.title)
+        if group == "other" and not quote and ai_relocation:
+            quote = ai_relocation.get(job.id, "")
         job.location_group, job.relocation_quote = group, quote
         if group == "other" and is_outside_us(f"{job.location} {job.title}"):
             continue  # U.S. internships only

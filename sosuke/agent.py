@@ -24,8 +24,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from . import db, matcher
-from .filters import apply_filters
+from . import db, enrich
 from .models import Job
 from .profile import Preferences
 
@@ -51,8 +50,7 @@ class Context:
     @classmethod
     def build(cls, conn, prefs: Preferences, resume_text: str, last_results=None, model: str = "",
               last_job: str = "") -> "Context":
-        jobs = apply_filters(db.load_jobs(conn), prefs)
-        scores = matcher.score_jobs(jobs, resume_text, prefs)
+        jobs, scores = enrich.jobs_and_scores(conn, prefs, resume_text)
         return cls(conn, prefs, resume_text, jobs, scores, list(last_results or []), model, last_job=last_job)
 
     def by_id(self, job_id: str) -> Job | None:
