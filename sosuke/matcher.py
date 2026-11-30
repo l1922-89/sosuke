@@ -180,3 +180,35 @@ def _score(jobs: list[Job], resume_text: str, prefs: Preferences, ai=None) -> di
         s = round(100 * total)
         out[job.id] = Match(s, band(s), matched, missing, flags)
     return out
+
+
+@dataclass
+class Unlock:
+    skill: str
+    jobs_asking: int      # of the jobs you see, how many list it and you don't have it
+    better: int           # how many would move up a band (e.g. Fair → Good) if you had it
+    examples: list[str] = field(default_factory=list)
+
+
+def skill_unlocks(jobs: list[Job], resume_text: str, prefs: Preferences, ai=None, top: int = 6) -> list[Unlock]:
+    """Which missing skills would raise the most fit scores, tried one at a time.
+
+    Each candidate skill is added to your skills and every job is rescored; a skill
+    "unlocks" a job when its band goes up. Never touches your saved resume or profile.
+    """
+    import collections
+    import dataclasses
+
+    base = score_jobs(jobs, resume_text, prefs, ai)
+    if not base:
+        return []
+    order = ["Stretch", "Fair fit", "Good fit", "Strong fit"]
+    counts = collections.Counter(s for m in base.values() for s in m.missing)
+    mine = list(prefs.skills) or find_skills(resume_text)
+    out = []
+    for skill, n in counts.most_common(12):
+        trial = _score(jobs, resume_text, dataclasses.replace(prefs, skills=[*mine, skill]), ai)
+        up = [j for j in jobs if order.index(trial[j.id].band) > order.index(base[j.id].band)]
+        out.append(Unlock(skill, n, len(up), [f"{j.company} — {j.title}" for j in up[:3]]))
+    out.sort(key=lambda u: (-u.better, -u.jobs_asking))
+    return out[:top]

@@ -7,7 +7,7 @@ from .location import classify, is_outside_us
 from .models import Job
 from .profile import Preferences
 
-_INTERN = re.compile(r"\bintern(s|ship)?\b|\bco-?op\b", re.I)
+_INTERN = re.compile(r"\bintern(s|ship)?\b|\bco-?op\b|\bstudent trainee\b", re.I)  # federal: "Student Trainee"
 _OTHER_SEASON = re.compile(r"\b(fall|autumn|spring|winter)\b|\bpart[- ]time\b|\bco-?op\b", re.I)
 _YEAR = re.compile(r"\b(20\d\d)\b")
 

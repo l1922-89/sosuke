@@ -6,7 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import db, descriptions, enrich, fetcher
+from . import alerts, db, descriptions, enrich, fetcher
 from .profile import Preferences
 
 log = logging.getLogger("sosuke.scheduler")
@@ -37,6 +37,7 @@ def check_once(status: Status, secrets: dict | None = None) -> None:
         descriptions.fill(conn, maybe, limit=40)  # out-of-area jobs: look for relocation help
         # Let the local models read new jobs (skills, relocation, meaning). Skips if Ollama is off.
         enrich.run(conn, prefs)
+        alerts.check(conn, prefs)  # macOS notification for strong new matches
         conn.close()
         status.last_check = time.time()
     except Exception:  # never let the background loop die

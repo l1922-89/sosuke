@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import enrich, resume, styles
+from .. import alerts, db, enrich, launchd, matcher, resume, styles
 from ..profile import FIELD_KEYWORDS
 from .common import get_conn, prefs as get_prefs, secrets
 
@@ -45,6 +45,9 @@ def render() -> None:
                 st.success("Saved. Scores update on the Job feed.")
 
     _smart_matching(prefs)
+    if current:
+        _skill_unlocks(prefs, current)
+    _alerts()
 
     st.subheader("Preferences")
     with st.form("prefs_form"):
@@ -78,7 +81,11 @@ def render() -> None:
     if look and look != look_now and not (look == "Match my Mac" and st.session_state.get("look_sys")):
         st.session_state["look_sys"] = look == "Match my Mac"
         styles.set_appearance("System" if look == "Match my Mac" else look)
-    st.caption("Adzuna: " + ("key found ✓" if secrets().get("ADZUNA_APP_ID") else "no key (optional)"))
+    keys = secrets()
+    st.caption("Adzuna: " + ("key found ✓" if keys.get("ADZUNA_APP_ID") else "no key (optional)")
+               + " · USAJOBS: " + ("key found ✓" if keys.get("USAJOBS_API_KEY") and keys.get("USAJOBS_EMAIL")
+                                   else "no key (optional)")
+               + ". Add keys in .streamlit/secrets.toml; these sources are checked every 2 hours.")
 
 
 def _smart_matching(prefs) -> None:
@@ -91,3 +98,56 @@ def _smart_matching(prefs) -> None:
     elif total:
         st.caption(f"Smarter matching: the local AI has read {read} of your {total} jobs. It reads new ones "
                    "every 15 minutes, checking the skills each job really requires and any relocation help.")
+
+
+def _skill_unlocks(prefs, resume_text: str) -> None:
+    """Skills you don't have yet that would move the most jobs up a fit band."""
+    conn = get_conn()
+    jobs, _ = enrich.jobs_and_scores(conn, prefs, resume_text)
+    store = enrich.Store(enrich.load(conn))
+    if any(a.vec for a in store.jobs.values()):
+        store.resume_vec = enrich.resume_vector(conn, resume_text)
+    unlocks = [u for u in matcher.skill_unlocks(jobs, resume_text, prefs, store) if u.jobs_asking]
+    if not unlocks:
+        return
+    st.subheader("Skills that would unlock more jobs")
+    st.caption("Each skill was tried on your profile one at a time, and every job was rescored. "
+               "This is a what-if; your resume and skills aren't changed.")
+    for u in unlocks:
+        moved = (f"moves **{u.better}** job{'s' if u.better != 1 else ''} up a fit level" if u.better
+                 else "doesn't change any fit level yet")
+        with st.expander(f"{u.skill.title()}: {u.jobs_asking} jobs ask for it, {moved.replace('**', '')}"):
+            st.markdown(f"{u.jobs_asking} of your jobs list **{u.skill}**, and adding it {moved}.")
+            for ex in u.examples:
+                st.markdown(f"- {ex}")
+
+
+def _alerts() -> None:
+    conn = get_conn()
+    st.subheader("Alerts")
+    on = db.get_setting(conn, "alerts_on", "1") == "1"
+    c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+    new_on = c1.toggle("Mac notification for strong new matches", on, key="alerts_on")
+    levels = {"Strong fit (80+)": 80, "Good fit (65+)": 65, "Fair fit (50+)": 50}
+    cur = int(db.get_setting(conn, "alerts_min", "80") or 80)
+    pick = c2.selectbox("Alert me at", list(levels), index=list(levels.values()).index(cur) if cur in
+                        levels.values() else 0, key="alerts_min", disabled=not new_on)
+    if new_on != on:
+        db.set_setting(conn, "alerts_on", "1" if new_on else "0")
+    if levels[pick] != cur:
+        db.set_setting(conn, "alerts_min", str(levels[pick]))
+    if c3.button("Test", width="stretch", help="Send a sample notification"):
+        if not alerts.notify("Test alert", "Notifications are working."):
+            st.warning("Couldn't show a notification. Check System Settings → Notifications → Script Editor.")
+
+    bg = launchd.is_on()
+    want = st.toggle("Check for jobs every hour, even when Sōsuke is closed", bg, key="bg_on",
+                     help="Adds a small macOS background task (launchd). Turning this off removes it.")
+    if want != bg:
+        try:
+            launchd.turn_on() if want else launchd.turn_off()
+            st.toast("Background checks on." if want else "Background checks off.")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"Couldn't change background checks: {e}")
+    if bg:
+        st.caption(f"Runs every {launchd.EVERY_MIN} minutes and at login. Log: data/check.log")
