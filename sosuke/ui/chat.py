@@ -89,40 +89,50 @@ DONE = {
 }
 
 CSS = """<style>
-.st-key-cc { max-width: 860px; margin: 0 auto; }
-.st-key-cc [data-testid="stChatMessageAvatarUser"],
-.st-key-cc [data-testid="stChatMessageAvatarAssistant"],
-.st-key-cc [data-testid="stChatMessageAvatarCustom"] { display: none !important; }
-.st-key-cc [data-testid="stChatMessage"] { background: transparent; padding: .35rem 0; gap: 0; }
-.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
-  background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px;
-  padding: .6rem .95rem; margin: 1.1rem 0 .4rem auto; max-width: 85%; width: fit-content; }
-.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) p { margin: 0; }
-.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) * { overflow: visible;
-  min-height: 0; }
-.cc-head { display: flex; align-items: center; gap: .55rem; font-family: ui-monospace, SFMono-Regular, Menlo,
-  monospace; font-size: .86rem; color: var(--text-secondary); }
-.cc-head b { color: var(--text-primary); font-weight: 600; }
-.cc-spark { width: .62rem; height: .62rem; border-radius: 2px; background: var(--accent); transform: rotate(45deg); }
-.cc-welcome { border: 1px solid var(--accent); border-radius: 12px; padding: 1rem 1.15rem; margin: .8rem 0 1rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; color: var(--text-secondary); }
-.cc-welcome b { color: var(--text-primary); font-size: .95rem; }
-.cc-welcome ul { margin: .5rem 0 0 1rem; padding: 0; } .cc-welcome li { margin: .15rem 0; }
-.cc-tool { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem;
-  color: var(--text-secondary); margin: .1rem 0 .15rem; display: flex; align-items: center; gap: .5rem; }
-.cc-tool::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent);
+/* Two panes: Recents on the left, the conversation on the right (Claude Code style). */
+.st-key-cc_side { border-right: 1px solid var(--border); padding-right: 1rem; min-height: 70vh; }
+.st-key-cc_side button { justify-content: flex-start; text-align: left; width: 100%; padding: .38rem .6rem;
+  min-height: 0; border-radius: 8px; color: var(--text-primary); font-size: .9rem;
+  border: none !important; background: transparent; box-shadow: none; }
+.st-key-cc_side button p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-key-cc_side button:hover { background: var(--surface-muted); }
+.st-key-cc_side [class*="st-key-cc_cur_"] button { background: var(--surface-muted); font-weight: 600; }
+.st-key-cc_side [data-testid="stVerticalBlock"] { gap: .1rem; }
+.cc-label { font-size: .75rem; color: var(--text-secondary); margin: 1rem 0 .25rem .6rem; }
+.st-key-cc_main { max-width: 820px; margin: 0 auto; width: 100%; }
+.cc-title { font-size: 1rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.cc-hello { text-align: center; margin: 14vh 0 1.6rem; font-family: Georgia, "Times New Roman", serif;
+  font-size: 2rem; color: var(--text-primary); }
+.cc-sub { text-align: center; color: var(--text-secondary); font-size: .92rem; margin: -1rem 0 1.4rem; }
+.st-key-cc_examples { display: flex; flex-flow: row wrap; justify-content: center; gap: .45rem; }
+.st-key-cc_examples > div { width: auto !important; flex: 0 0 auto; }
+.st-key-cc_examples button { border: 1px solid var(--border); border-radius: 999px; padding: .3rem .85rem;
+  min-height: 0; font-size: .84rem; color: var(--text-secondary); background: transparent; }
+.st-key-cc_examples button:hover { color: var(--text-primary); border-color: var(--accent); }
+.st-key-cc_main [data-testid="stChatMessageAvatarUser"],
+.st-key-cc_main [data-testid="stChatMessageAvatarAssistant"],
+.st-key-cc_main [data-testid="stChatMessageAvatarCustom"] { display: none !important; }
+.st-key-cc_main [data-testid="stChatMessage"] { background: transparent; padding: .3rem 0; gap: 0; }
+.st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+  background: var(--surface-muted); border-radius: 14px; padding: .55rem .95rem;
+  margin: 1.2rem 0 .5rem auto; max-width: 80%; width: fit-content; }
+.st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) p { margin: 0; }
+.st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) * {
+  overflow: visible; min-height: 0; }
+.cc-tool { font-size: .84rem; color: var(--text-secondary); margin: .1rem 0 .3rem; display: flex;
+  align-items: center; gap: .5rem; }
+.cc-tool::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: var(--accent);
   flex: none; }
 .cc-tool.cc-run::before { animation: ccpulse 1s ease-in-out infinite; }
-.cc-tool b { color: var(--text-primary); font-weight: 600; }
 @keyframes ccpulse { 50% { opacity: .25; } }
-.st-key-cc [data-testid="stChatInput"] { border-radius: 14px; border: 1px solid var(--border);
-  background: var(--surface); box-shadow: 0 1px 6px rgba(0,0,0,.05); }
-.st-key-cc [data-testid="stChatInput"] textarea { font-size: .95rem; }
-.st-key-cc .st-key-cc_examples button { justify-content: flex-start; font-family: ui-monospace, SFMono-Regular,
-  Menlo, monospace; font-size: .82rem; color: var(--text-secondary); padding: .15rem 0; min-height: 0; }
-.st-key-cc .st-key-cc_examples button:hover { color: var(--text-primary); }
-.cc-hint { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem;
-  color: var(--text-secondary); margin-top: .3rem; }
+.st-key-cc_main [data-testid="stChatInput"] { border-radius: 16px; border: 1px solid var(--border);
+  background: var(--surface); box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+.st-key-cc_main [data-testid="stChatInput"] > div { background: transparent; border: none; }
+.st-key-cc_main [data-testid="stChatInput"] textarea { font-size: .95rem; background: transparent; }
+.cc-hint { text-align: center; font-size: .74rem; color: var(--text-secondary); margin-top: .4rem; }
+.st-key-cc_head [data-testid="stSelectbox"] > div > div { min-height: 0; border: none; background: transparent;
+  font-size: .82rem; color: var(--text-secondary); }
 </style>"""
 
 
@@ -141,46 +151,90 @@ def _extras(conn, i: int, scores: dict) -> None:
             _document(conn, att, f"{i}_{k}")
 
 
+def _title(text: str) -> str:
+    """A short conversation title from the first message, cut at a word boundary."""
+    text = " ".join(text.split())
+    return text if len(text) <= 42 else text[:42].rsplit(" ", 1)[0] + "…"
+
+
+def _open(chat_id: int | None) -> None:
+    """Switch to a saved conversation (or a blank one when chat_id is None)."""
+    _reset()
+    st.session_state.chat_id = chat_id
+    data = db.load_chat(get_conn(), chat_id) if chat_id else None
+    if data:
+        st.session_state.messages = data.get("messages", [])
+        st.session_state.chat_extras = {int(k): v for k, v in data.get("extras", {}).items()}
+        st.session_state.chat_tools = {int(k): v for k, v in data.get("tools", {}).items()}
+
+
+def _save(conn) -> None:
+    data = {"messages": st.session_state.messages, "extras": st.session_state.chat_extras,
+            "tools": st.session_state.chat_tools}
+    first = next((m["content"] for m in st.session_state.messages if m["role"] == "user"), "New chat")
+    st.session_state.chat_id = db.save_chat(conn, st.session_state.get("chat_id"), _title(first), data)
+
+
+def _sidebar(conn) -> None:
+    st.button("New chat", key="cc_new", on_click=_open, args=(None,), icon=":material/edit_square:",
+              type="tertiary")
+    chats = db.list_chats(conn)
+    if chats:
+        st.markdown('<div class="cc-label">Recents</div>', unsafe_allow_html=True)
+    cur = st.session_state.get("chat_id")
+    for c in chats:
+        with st.container(key=f"cc_cur_{c['id']}" if c["id"] == cur else f"cc_row_{c['id']}"):
+            st.button(c["title"], key=f"cc_open_{c['id']}", on_click=_open, args=(c["id"],), help=c["title"],
+                      type="tertiary")
+
+
 def render(scores: dict) -> None:
-    with st.container(key="cc"):
-        _render(scores)
-
-
-def _render(scores: dict) -> None:
     conn = get_conn()
     st.markdown(CSS, unsafe_allow_html=True)
     st.session_state.setdefault("messages", [])
     st.session_state.setdefault("chat_extras", {})
     st.session_state.setdefault("chat_tools", {})
     st.session_state.setdefault("chat_last_results", [])
+    st.session_state.setdefault("chat_id", None)
+    side, main = st.columns([1, 3.6], gap="medium")
+    with side, st.container(key="cc_side"):
+        _sidebar(conn)
+    with main, st.container(key="cc_main"):
+        _conversation(conn, scores)
 
+
+def _conversation(conn, scores: dict) -> None:
     models = [m for m in llm.available_models()]
     if not models:
         st.warning("The assistant runs on Ollama, which isn't running. Open the Ollama app (or run "
                    "`ollama serve`), then reload this page. Everything else in Sōsuke still works.")
         return
     default = llm.DEFAULT_MODEL if llm.DEFAULT_MODEL in models else models[0]
-    model = st.session_state.get("chat_model", default)
-    c1, c2, c3 = st.columns([5, 2, 1.2], vertical_alignment="center")
-    c1.markdown(f'<div class="cc-head"><span class="cc-spark"></span><b>Sōsuke</b> assistant · '
-                f'{html.escape(model)} · runs on this computer</div>', unsafe_allow_html=True)
-    c2.selectbox("Model", models, index=models.index(default), key="chat_model", label_visibility="collapsed",
-                 help="qwen3:8b is smarter with tools; llama3.2:3b is faster.")
-    c3.button("New chat", width="stretch", on_click=_reset)
+    cid = st.session_state.chat_id
+    title = next((c["title"] for c in db.list_chats(conn) if c["id"] == cid), "") if cid else ""
+    with st.container(key="cc_head"):
+        h1, h2, h3 = st.columns([5, 1.6, .5], vertical_alignment="center")
+        h1.markdown(f'<div class="cc-title">{html.escape(title)}</div>', unsafe_allow_html=True)
+        model = h2.selectbox("Model", models, index=models.index(default), key="chat_model",
+                             label_visibility="collapsed",
+                             help="Runs on this computer. qwen3:8b is smarter with tools; llama3.2:3b is faster.")
+        if cid:
+            with h3.popover("", icon=":material/more_horiz:"):
+                new = st.text_input("Rename", title, key=f"cc_rn_{cid}")
+                if new != title:
+                    db.rename_chat(conn, cid, new)
+                    st.rerun()
+                if st.button("Delete chat", key=f"cc_del_{cid}", type="primary"):
+                    db.delete_chat(conn, cid)
+                    _open(None)
+                    st.rerun()
 
     prompt = None
     if not st.session_state.messages:
         name = (prefs().name or "").split(" ")[0]
-        st.markdown(
-            f'<div class="cc-welcome"><b>Welcome{", " + html.escape(name) if name else ""}.</b><br>'
-            "I'm your internship assistant. I can see your job feed, fit scores, tracker and resume, "
-            "and I can act on them:<ul><li>find and explain internships</li><li>save jobs or mark them "
-            "applied</li><li>tailor your resume and write cover letters</li><li>prep you for interviews"
-            "</li></ul></div>", unsafe_allow_html=True)
-        with st.container(key="cc_examples", gap=None):
-            for ex in EXAMPLES:
-                if st.button(f"› {ex}", key=f"ex_{ex}", type="tertiary"):
-                    prompt = ex
+        st.markdown(f'<div class="cc-hello">What can I help with{", " + html.escape(name) if name else ""}?</div>'
+                    '<div class="cc-sub">Find internships, explain a fit score, tailor your resume, write a '
+                    'cover letter, or prep for an interview.</div>', unsafe_allow_html=True)
 
     for i, m in enumerate(st.session_state.messages):
         with st.chat_message(m["role"]):
@@ -190,8 +244,13 @@ def _render(scores: dict) -> None:
             if m["role"] == "assistant":
                 _extras(conn, i, scores)
 
-    typed = st.chat_input("Ask Sōsuke anything about your internships…", key="chat_in")
-    st.markdown('<div class="cc-hint">Uses only your real jobs and resume · nothing is sent anywhere</div>',
+    typed = st.chat_input("Ask Sōsuke anything…", key="chat_in")
+    if not st.session_state.messages:
+        with st.container(key="cc_examples"):
+            for ex in EXAMPLES:
+                if st.button(ex, key=f"ex_{ex}", type="tertiary"):
+                    prompt = ex
+    st.markdown('<div class="cc-hint">Runs on this computer and only uses your real jobs and resume.</div>',
                 unsafe_allow_html=True)
     prompt = typed or prompt
     if not prompt:
@@ -229,4 +288,5 @@ def _render(scores: dict) -> None:
     st.session_state.chat_tools[n] = list(turn.tools_used)
     st.session_state.chat_last_results = ctx.last_results
     st.session_state.chat_last_job = ctx.last_job
+    _save(conn)  # every conversation is kept in Recents (data/sosuke.db, on this computer)
     st.rerun()  # redraw the reply with its job cards and documents

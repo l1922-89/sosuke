@@ -141,3 +141,17 @@ def test_long_history_is_trimmed_for_the_model():
     kept = agent.recent(h, limit=5000)
     assert 1 <= len(kept) <= 5 and kept[0]["role"] == "user" and kept[-1] is h[-1]
     assert agent.recent(h[:2]) == h[:2]
+
+
+def test_chats_are_saved_listed_renamed_and_deleted(tmp_path):
+    from sosuke import db
+    c = db.connect(tmp_path / "t.db")
+    cid = db.save_chat(c, None, "Remote analyst jobs", {"messages": [{"role": "user", "content": "hi"}],
+                                                        "extras": {1: []}})
+    db.save_chat(c, cid, "ignored", {"messages": []})
+    assert [x["title"] for x in db.list_chats(c)] == ["Remote analyst jobs"]
+    assert db.load_chat(c, cid) == {"messages": []}
+    db.rename_chat(c, cid, "Renamed")
+    assert db.list_chats(c)[0]["title"] == "Renamed"
+    db.delete_chat(c, cid)
+    assert db.list_chats(c) == [] and db.load_chat(c, cid) is None

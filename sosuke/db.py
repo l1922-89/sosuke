@@ -1,6 +1,7 @@
 """SQLite storage for jobs (data/sosuke.db, git-ignored)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -43,6 +44,12 @@ CREATE TABLE IF NOT EXISTS opened (     -- Apply links you clicked but haven't c
     job_id TEXT PRIMARY KEY, opened TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS chats (       -- saved Assistant conversations
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    data TEXT NOT NULL,                   -- JSON: messages, extras, tools
+    updated TEXT DEFAULT (datetime('now'))
+);
 """
 
 STATUSES = ["Saved", "Applied", "Interview", "Offer", "Rejected", "Hidden"]
@@ -186,4 +193,37 @@ def opened(conn) -> list[str]:
 
 def clear_opened(conn, job_id: str) -> None:
     conn.execute("DELETE FROM opened WHERE job_id = ?", (job_id,))
+    conn.commit()
+
+
+# ---- Saved Assistant conversations -------------------------------------------------------------
+
+def save_chat(conn, chat_id: int | None, title: str, data: dict) -> int:
+    """Create or update a conversation; returns its id."""
+    blob = json.dumps(data, default=str)
+    if chat_id:
+        conn.execute("UPDATE chats SET data = ?, updated = datetime('now') WHERE id = ?", (blob, chat_id))
+    else:
+        chat_id = conn.execute("INSERT INTO chats (title, data) VALUES (?, ?)", (title, blob)).lastrowid
+    conn.commit()
+    return chat_id
+
+
+def list_chats(conn, limit: int = 50) -> list[dict]:
+    rows = conn.execute("SELECT id, title, updated FROM chats ORDER BY updated DESC, id DESC LIMIT ?", (limit,))
+    return [dict(r) for r in rows]
+
+
+def load_chat(conn, chat_id: int) -> dict | None:
+    r = conn.execute("SELECT data FROM chats WHERE id = ?", (chat_id,)).fetchone()
+    return json.loads(r["data"]) if r else None
+
+
+def rename_chat(conn, chat_id: int, title: str) -> None:
+    conn.execute("UPDATE chats SET title = ? WHERE id = ?", (title.strip() or "Untitled", chat_id))
+    conn.commit()
+
+
+def delete_chat(conn, chat_id: int) -> None:
+    conn.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
     conn.commit()
