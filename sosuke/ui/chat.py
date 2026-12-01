@@ -27,6 +27,7 @@ EXAMPLES = [
 def _reset() -> None:
     st.session_state.messages = []
     st.session_state.chat_extras = {}
+    st.session_state.chat_tools = {}
     st.session_state.chat_last_results = []
     st.session_state.chat_last_job = ""
 
@@ -80,6 +81,58 @@ def _document(conn, doc: dict, key: str) -> None:
             st.rerun()
 
 
+DONE = {
+    "search_jobs": "Searched your jobs", "explain_score": "Read the fit score", "save_job": "Saved the job",
+    "mark_applied": "Moved it to Applied", "tailor_resume": "Tailored your resume",
+    "write_cover_letter": "Wrote a cover letter", "interview_prep": "Wrote an interview prep sheet",
+    "upcoming_dates": "Checked your dates", "skill_gaps": "Compared skills across your jobs",
+}
+
+CSS = """<style>
+.st-key-cc { max-width: 860px; margin: 0 auto; }
+.st-key-cc [data-testid="stChatMessageAvatarUser"],
+.st-key-cc [data-testid="stChatMessageAvatarAssistant"],
+.st-key-cc [data-testid="stChatMessageAvatarCustom"] { display: none !important; }
+.st-key-cc [data-testid="stChatMessage"] { background: transparent; padding: .35rem 0; gap: 0; }
+.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+  background: var(--surface-muted); border: 1px solid var(--border); border-radius: 12px;
+  padding: .6rem .95rem; margin: 1.1rem 0 .4rem auto; max-width: 85%; width: fit-content; }
+.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) p { margin: 0; }
+.st-key-cc [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) * { overflow: visible;
+  min-height: 0; }
+.cc-head { display: flex; align-items: center; gap: .55rem; font-family: ui-monospace, SFMono-Regular, Menlo,
+  monospace; font-size: .86rem; color: var(--text-secondary); }
+.cc-head b { color: var(--text-primary); font-weight: 600; }
+.cc-spark { width: .62rem; height: .62rem; border-radius: 2px; background: var(--accent); transform: rotate(45deg); }
+.cc-welcome { border: 1px solid var(--accent); border-radius: 12px; padding: 1rem 1.15rem; margin: .8rem 0 1rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; color: var(--text-secondary); }
+.cc-welcome b { color: var(--text-primary); font-size: .95rem; }
+.cc-welcome ul { margin: .5rem 0 0 1rem; padding: 0; } .cc-welcome li { margin: .15rem 0; }
+.cc-tool { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem;
+  color: var(--text-secondary); margin: .1rem 0 .15rem; display: flex; align-items: center; gap: .5rem; }
+.cc-tool::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent);
+  flex: none; }
+.cc-tool.cc-run::before { animation: ccpulse 1s ease-in-out infinite; }
+.cc-tool b { color: var(--text-primary); font-weight: 600; }
+@keyframes ccpulse { 50% { opacity: .25; } }
+.st-key-cc [data-testid="stChatInput"] { border-radius: 14px; border: 1px solid var(--border);
+  background: var(--surface); box-shadow: 0 1px 6px rgba(0,0,0,.05); }
+.st-key-cc [data-testid="stChatInput"] textarea { font-size: .95rem; }
+.st-key-cc .st-key-cc_examples button { justify-content: flex-start; font-family: ui-monospace, SFMono-Regular,
+  Menlo, monospace; font-size: .82rem; color: var(--text-secondary); padding: .15rem 0; min-height: 0; }
+.st-key-cc .st-key-cc_examples button:hover { color: var(--text-primary); }
+.cc-hint { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem;
+  color: var(--text-secondary); margin-top: .3rem; }
+</style>"""
+
+
+def _tool_lines(names: list[str], running: str = "") -> str:
+    done = "".join(f'<div class="cc-tool"><b>{html.escape(DONE.get(n, n))}</b></div>'
+                   for n in dict.fromkeys(names))
+    run = f'<div class="cc-tool cc-run">{html.escape(running)}</div>' if running else ""
+    return done + run
+
+
 def _extras(conn, i: int, scores: dict) -> None:
     for k, att in enumerate(st.session_state.chat_extras.get(i, [])):
         if att["type"] == "jobs":
@@ -89,9 +142,16 @@ def _extras(conn, i: int, scores: dict) -> None:
 
 
 def render(scores: dict) -> None:
+    with st.container(key="cc"):
+        _render(scores)
+
+
+def _render(scores: dict) -> None:
     conn = get_conn()
+    st.markdown(CSS, unsafe_allow_html=True)
     st.session_state.setdefault("messages", [])
     st.session_state.setdefault("chat_extras", {})
+    st.session_state.setdefault("chat_tools", {})
     st.session_state.setdefault("chat_last_results", [])
 
     models = [m for m in llm.available_models()]
@@ -100,46 +160,73 @@ def render(scores: dict) -> None:
                    "`ollama serve`), then reload this page. Everything else in Sōsuke still works.")
         return
     default = llm.DEFAULT_MODEL if llm.DEFAULT_MODEL in models else models[0]
-    c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
-    model = c1.selectbox("Model", models, index=models.index(default), key="chat_model",
-                         help="Runs on your computer. qwen3:8b is smarter with tools; llama3.2:3b is faster.")
-    c2.button("New chat", width="stretch", on_click=_reset)
-    st.caption("Ask Sōsuke to find internships, explain a fit score, save or mark jobs applied, tailor your "
-               "resume, or write a cover letter. It only uses your real jobs and resume.")
+    model = st.session_state.get("chat_model", default)
+    c1, c2, c3 = st.columns([5, 2, 1.2], vertical_alignment="center")
+    c1.markdown(f'<div class="cc-head"><span class="cc-spark"></span><b>Sōsuke</b> assistant · '
+                f'{html.escape(model)} · runs on this computer</div>', unsafe_allow_html=True)
+    c2.selectbox("Model", models, index=models.index(default), key="chat_model", label_visibility="collapsed",
+                 help="qwen3:8b is smarter with tools; llama3.2:3b is faster.")
+    c3.button("New chat", width="stretch", on_click=_reset)
+
+    prompt = None
+    if not st.session_state.messages:
+        name = (prefs().name or "").split(" ")[0]
+        st.markdown(
+            f'<div class="cc-welcome"><b>Welcome{", " + html.escape(name) if name else ""}.</b><br>'
+            "I'm your internship assistant. I can see your job feed, fit scores, tracker and resume, "
+            "and I can act on them:<ul><li>find and explain internships</li><li>save jobs or mark them "
+            "applied</li><li>tailor your resume and write cover letters</li><li>prep you for interviews"
+            "</li></ul></div>", unsafe_allow_html=True)
+        with st.container(key="cc_examples", gap=None):
+            for ex in EXAMPLES:
+                if st.button(f"› {ex}", key=f"ex_{ex}", type="tertiary"):
+                    prompt = ex
 
     for i, m in enumerate(st.session_state.messages):
         with st.chat_message(m["role"]):
+            if m["role"] == "assistant" and st.session_state.chat_tools.get(i):
+                st.markdown(_tool_lines(st.session_state.chat_tools[i]), unsafe_allow_html=True)
             st.markdown(m["content"])
             if m["role"] == "assistant":
                 _extras(conn, i, scores)
 
-    prompt = st.chat_input("Ask Sōsuke…", key="chat_in")
-    if not st.session_state.messages and not prompt:
-        st.caption("Try one:")
-        cols = st.columns(len(EXAMPLES))
-        for col, ex in zip(cols, EXAMPLES):
-            if col.button(ex, key=f"ex_{ex}", width="stretch", type="tertiary"):
-                prompt = ex
+    typed = st.chat_input("Ask Sōsuke anything about your internships…", key="chat_in")
+    st.markdown('<div class="cc-hint">Uses only your real jobs and resume · nothing is sent anywhere</div>',
+                unsafe_allow_html=True)
+    prompt = typed or prompt
     if not prompt:
         return
 
     st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
     ctx = agent.Context.build(conn, prefs(), resume.load_text(), st.session_state.chat_last_results, model,
                               st.session_state.get("chat_last_job", ""))
     turn = agent.Turn()
+    with st.chat_message("user"):
+        st.markdown(prompt)
     with st.chat_message("assistant"):
-        note = st.empty()
+        steps = st.empty()
+        steps.markdown(_tool_lines([], "Thinking…"), unsafe_allow_html=True)
+
+        def status(label: str) -> None:
+            steps.markdown(_tool_lines(turn.tools_used[:-1], label), unsafe_allow_html=True)
+
+        def stream():
+            first = True
+            for piece in agent.respond(ctx, st.session_state.messages, status=status, turn=turn):
+                if first:
+                    steps.markdown(_tool_lines(turn.tools_used), unsafe_allow_html=True)
+                    first = False
+                yield piece
         try:
-            reply = st.write_stream(agent.respond(ctx, st.session_state.messages, status=note.caption, turn=turn))
+            reply = st.write_stream(stream())
         except Exception as e:  # noqa: BLE001 (Ollama errors vary; show them, never crash the page)
             reply = f"Sorry, the model ran into a problem: {e}"
             st.error(reply)
-        note.empty()
     reply = reply if isinstance(reply, str) else "".join(map(str, reply))
     st.session_state.messages.append({"role": "assistant", "content": reply.strip() or "(no reply)"})
-    st.session_state.chat_extras[len(st.session_state.messages) - 1] = ctx.attachments
+    n = len(st.session_state.messages) - 1
+    st.session_state.chat_extras[n] = ctx.attachments
+    st.session_state.chat_tools[n] = list(turn.tools_used)
     st.session_state.chat_last_results = ctx.last_results
     st.session_state.chat_last_job = ctx.last_job
     st.rerun()  # redraw the reply with its job cards and documents

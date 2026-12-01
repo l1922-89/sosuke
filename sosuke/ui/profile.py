@@ -82,8 +82,8 @@ def render() -> None:
         st.session_state["look_sys"] = look == "Match my Mac"
         styles.set_appearance("System" if look == "Match my Mac" else look)
     keys = secrets()
-    st.caption("Adzuna: " + ("key found ✓" if keys.get("ADZUNA_APP_ID") else "no key (optional)")
-               + " · USAJOBS: " + ("key found ✓" if keys.get("USAJOBS_API_KEY") and keys.get("USAJOBS_EMAIL")
+    st.caption("Adzuna: " + ("key found" if keys.get("ADZUNA_APP_ID") else "no key (optional)")
+               + " · USAJOBS: " + ("key found" if keys.get("USAJOBS_API_KEY") and keys.get("USAJOBS_EMAIL")
                                    else "no key (optional)")
                + ". Add keys in .streamlit/secrets.toml; these sources are checked every 2 hours.")
 

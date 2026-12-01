@@ -115,9 +115,9 @@ def _nudges(conn, statuses: list[str]) -> None:
         return
     st.markdown("**To do**")
     for n in todo:
-        icon = "🔴" if n.urgent else "🟡"
+        icon = "**Now** ·" if n.urgent else ""
         if n.kind == "follow_up":
-            with st.expander(f"{icon} {n.text}"):
+            with st.expander(f"{icon} {n.text}".strip()):
                 job = db.get_job(conn, n.job_id)
                 st.caption("A short follow-up you can copy into email or LinkedIn. Sōsuke never sends anything.")
                 st.code(tracking.follow_up_email(job, prefs().name), language=None, wrap_lines=True)
@@ -131,7 +131,7 @@ def _nudges(conn, statuses: list[str]) -> None:
                     db.set_status(conn, n.job_id, "Rejected", remind_on=None)
                     st.rerun()
         else:
-            st.markdown(f"{icon} {n.text}")
+            st.markdown(f"{icon} {n.text}".strip())
 
 
 def _make_prep(conn, job, match) -> None:

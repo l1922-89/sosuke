@@ -63,7 +63,7 @@ def _card_html(j, m=None, status: str = "") -> str:
     pill = f'<span class="fit-pill fit-{m.band.split()[0].lower()}">{m.score} · {e(m.band)}</span>' if m else ""
     reloc = ""
     if j.relocation_quote:
-        reloc = f'<div class="board-card-reloc">Relocation help ✓ “{e(j.relocation_quote)}”</div>'
+        reloc = f'<div class="board-card-reloc">Relocation help: “{e(j.relocation_quote)}”</div>'
     elif j.location_group == "other":
         reloc = '<div class="board-card-dates">Relocation not mentioned</div>'
     fit = f'<div class="fit-reason">{e(m.reason)}</div>' if m else ""
@@ -86,12 +86,12 @@ def _job_actions(j, status: str) -> None:
         if st.button("opened", key=f"opened_{j.id}"):
             db.mark_opened(conn, j.id)
     saved = status == "Saved"
-    if c[1].button("Saved ✓" if saved else "Save", key=f"sv_{j.id}", width="stretch",
+    if c[1].button("Saved" if saved else "Save", key=f"sv_{j.id}", width="stretch",
                    help="Keep it on your Saved tab" if not saved else "Remove from Saved"):
         db.set_status(conn, j.id, None if saved else "Saved")
         st.rerun(scope="fragment")
     applied = status in APPLIED
-    if c[2].button("Applied ✓" if applied else "Applied", key=f"ap_{j.id}", width="stretch",
+    if c[2].button("Applied" if applied else "Applied", key=f"ap_{j.id}", width="stretch",
                    disabled=applied, help="Mark it applied; set a follow-up date on your Saved and Applied tabs"):
         db.set_status(conn, j.id, "Applied", remind_on=follow_up_date())
         db.clear_opened(conn, j.id)
