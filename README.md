@@ -4,6 +4,10 @@
 
 > **Status:** complete. All features below are built and tested (123 tests).
 
+![Asking the assistant for my best matches](docs/demo.gif)
+
+*Screenshots use a sample resume and demo applications, not real ones.*
+
 ---
 
 ## Contents
@@ -64,6 +68,8 @@ The assistant is a tool-using agent, not just a chat box. It sees your profile a
 6. It understands follow-ups like "the second one" or "it" by remembering the last results and the last job discussed.
 7. **New chat** clears everything.
 
+![The assistant answering with job cards](docs/assistant.png)
+
 **Honesty guards.** Small local models sometimes invent things, so the code checks their output: skills the AI says a job needs are kept only if they appear in the posting; relocation quotes must appear word for word; tailored resumes are rejected if a number disappears or a skill is added; interview stories lose any sentence with a number that isn't on your resume.
 
 ---
@@ -77,6 +83,10 @@ The assistant is a tool-using agent, not just a chat box. It sees your profile a
 | **Resume / Cover letter** | Tailored resume (Word download) and cover letter (PDF download) for any job, with honesty checks |
 | **Assistant** | The chatbot above |
 | **Profile** | Resume upload, skills, preferences, "skills that would unlock more jobs", Mac alerts for strong new matches, hourly background checks, light/dark theme |
+
+![Job feed ranked by fit score](docs/job_feed.png)
+![Applied dashboard with follow-up nudges](docs/applied.png)
+![Profile: resume and skills](docs/profile.png)
 
 **Job sources** (official APIs and public boards only, no scraping of LinkedIn or Indeed): SimplifyJobs Summer 2027 list, Greenhouse, Lever, Remotive, and with free keys Adzuna and USAJOBS.
 
@@ -158,7 +168,7 @@ tests/                 # pytest, no network or real model needed
 | Limit | How it's handled |
 |---|---|
 | Local models take 15–60 seconds for long writing | Replies stream; job reading runs in the background |
-| No public demo, since the model runs locally | Screenshots and a demo GIF (to be added) |
+| No public demo, since the model runs locally | Screenshots and a demo GIF in this README |
 | Relocation help is often not mentioned | An "include not mentioned" toggle instead of silently hiding jobs |
 | Background checks are macOS only (launchd) | Inside the app, checks run every 15 minutes on any OS |
 | Small models occasionally skip a tool or misread a request | Example prompts, auto-widening searches, and a 5-step tool limit |
