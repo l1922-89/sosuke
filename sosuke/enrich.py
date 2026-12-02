@@ -219,6 +219,7 @@ def run(conn, prefs: Preferences, limit: int = 25, chat=None, embed_fn=None) -> 
         for j, v in zip(todo, vecs or []):
             _save(conn, j.id, _hash(j.description), vec=_pack(v))
             done["embedded"] += 1
+        conn.commit()
     if READ_MODEL in have:
         todo = [j for j in shown if stale(j, "skills") and len((j.description or "").strip()) > 200]
         todo += [j for j in maybe if stale(j, "reloc") and _HINT.search(j.description or "")]
@@ -228,6 +229,7 @@ def run(conn, prefs: Preferences, limit: int = 25, chat=None, embed_fn=None) -> 
                 continue
             skills, quote = got
             _save(conn, j.id, _hash(j.description), skills=json.dumps(skills), reloc=quote)
+            conn.commit()  # release the database between model calls, so the app can save meanwhile
             done["read"] += 1
             done["relocation_found"] += bool(quote)
     conn.commit()

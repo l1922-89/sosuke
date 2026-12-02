@@ -10,7 +10,7 @@ import html
 
 import streamlit as st
 
-from .. import agent, db, llm, resume
+from .. import agent, db, llm, location, resume
 from .. import coverletter as cl
 from .. import resumetailor as rt
 from .common import get_conn, prefs
@@ -32,22 +32,40 @@ def _reset() -> None:
     st.session_state.chat_last_job = ""
 
 
+WHERE = {"home": "Home area", "remote": "Remote", "other": "Relocation"}
+
+
 def _job_cards(conn, ids: list[str], scores: dict, key: str) -> None:
+    """Compact job rows under a reply: the details live here, so the reply text can stay short."""
+    saved = db.statuses(conn)
     for n, jid in enumerate(ids, 1):
         j = db.get_job(conn, jid)
         if j is None:
             continue
         m = scores.get(jid)
         pill = f'<span class="fit-pill fit-{m.band.split()[0].lower()}">{m.score} · {m.band}</span>' if m else ""
-        with st.container(border=True):
-            c1, c2 = st.columns([5, 1], vertical_alignment="center")
+        group = j.location_group or location.classify(j.location, "", prefs().home_areas, j.remote, j.title)[0]
+        where = " · ".join(x for x in (WHERE.get(group, ""), j.location) if x)
+        why = m.reason if m else ""
+        with st.container(border=True, key=f"cc_job_{key}_{n}"):
+            c1, c2 = st.columns([5, 2.2], vertical_alignment="center")
             c1.markdown(
-                f'<div class="board-card-company">{n}. {html.escape(j.company)}</div>'
-                f'<div class="job-title-row"><a class="job-title" href="{html.escape(j.url)}" target="_blank">'
-                f'{html.escape(j.title)}</a>{pill}</div>'
-                f'<div class="board-card-meta">{html.escape(j.location or "n/a")}</div>', unsafe_allow_html=True)
-            c2.markdown(f'<a class="apply-btn apply-full" data-apply-id="{jid}" href="{html.escape(j.apply_url)}" '
-                        'target="_blank" rel="noopener">Apply ↗</a>', unsafe_allow_html=True)
+                f'<div class="cc-job"><span class="cc-num">{n}</span><div>'
+                f'<div class="cc-job-top"><b>{html.escape(j.company)}</b> · '
+                f'<a href="{html.escape(j.url)}" target="_blank">{html.escape(j.title)}</a> {pill}</div>'
+                f'<div class="cc-job-meta">{html.escape(where)}</div>'
+                + (f'<div class="cc-job-why">{html.escape(why)}</div>' if why else "")
+                + "</div></div>", unsafe_allow_html=True)
+            b1, b2, b3 = c2.columns(3, gap="small")
+            b1.markdown(f'<a class="apply-btn apply-full" data-apply-id="{jid}" href="{html.escape(j.apply_url)}" '
+                        'target="_blank" rel="noopener">Apply</a>', unsafe_allow_html=True)
+            is_saved = jid in saved
+            if b2.button("Saved" if is_saved else "Save", key=f"cs_{key}_{n}", disabled=is_saved, width="stretch"):
+                db.set_status(conn, jid, "Saved")
+                st.rerun()
+            if b3.button("Tailor", key=f"ct_{key}_{n}", width="stretch", help="Tailor your resume for this job"):
+                st.session_state.cc_pending = f"Tailor my resume for {j.company} — {j.title}"
+                st.rerun()
             with c2.container(key=f"op_{jid}_{key}_{n}"):  # hidden: records the Apply click
                 if st.button("opened", key=f"opened_{jid}_{key}_{n}"):
                     db.mark_opened(conn, jid)
@@ -102,6 +120,14 @@ CSS = """<style>
 .st-key-cc_main { max-width: 820px; margin: 0 auto; width: 100%; }
 .cc-title { font-size: 1rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
+.cc-job { display: flex; gap: .7rem; align-items: flex-start; font-size: .9rem; }
+.cc-num { color: var(--text-secondary); font-size: .8rem; min-width: 1rem; padding-top: .1rem; }
+.cc-job-top a { color: var(--text-primary); text-decoration: none; } .cc-job-top a:hover { text-decoration: underline; }
+.cc-job-meta { color: var(--text-secondary); font-size: .8rem; margin-top: .1rem; }
+.cc-job-why { color: var(--text-secondary); font-size: .8rem; margin-top: .15rem; }
+.st-key-cc_main [class*="st-key-cc_job_"] { padding: .55rem .8rem; }
+.st-key-cc_main [class*="st-key-cc_job_"] button, .st-key-cc_main [class*="st-key-cc_job_"] .apply-btn {
+  min-height: 0; padding: .25rem .4rem; font-size: .8rem; }
 .cc-hello { text-align: center; margin: 14vh 0 1.6rem; font-family: Georgia, "Times New Roman", serif;
   font-size: 2rem; color: var(--text-primary); }
 .cc-sub { text-align: center; color: var(--text-secondary); font-size: .92rem; margin: -1rem 0 1.4rem; }
@@ -229,12 +255,7 @@ def _conversation(conn, scores: dict) -> None:
                     _open(None)
                     st.rerun()
 
-    prompt = None
-    if not st.session_state.messages:
-        name = (prefs().name or "").split(" ")[0]
-        st.markdown(f'<div class="cc-hello">What can I help with{", " + html.escape(name) if name else ""}?</div>'
-                    '<div class="cc-sub">Find internships, explain a fit score, tailor your resume, write a '
-                    'cover letter, or prep for an interview.</div>', unsafe_allow_html=True)
+    prompt = st.session_state.pop("cc_pending", None)  # e.g. from a card's Tailor button
 
     for i, m in enumerate(st.session_state.messages):
         with st.chat_message(m["role"]):
@@ -288,5 +309,8 @@ def _conversation(conn, scores: dict) -> None:
     st.session_state.chat_tools[n] = list(turn.tools_used)
     st.session_state.chat_last_results = ctx.last_results
     st.session_state.chat_last_job = ctx.last_job
-    _save(conn)  # every conversation is kept in Recents (data/sosuke.db, on this computer)
+    try:
+        _save(conn)  # every conversation is kept in Recents (data/sosuke.db, on this computer)
+    except Exception:  # noqa: BLE001 (e.g. a job refresh is holding the database): keep chatting, save next turn
+        st.toast("Couldn't save this chat to Recents yet; it will save after your next message.")
     st.rerun()  # redraw the reply with its job cards and documents

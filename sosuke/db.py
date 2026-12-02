@@ -61,7 +61,7 @@ COLS = ["source", "title", "company", "location", "url", "description", "posted"
 def connect(path: Path | str = DEFAULT_DB) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=30)  # wait for a background write
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     conn.executescript(SCHEMA_TRACKING)

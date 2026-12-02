@@ -65,7 +65,7 @@ def _brief(ctx: Context, j: Job, n: int | None = None) -> dict:
            "where": {"home": "home area", "remote": "remote", "other": "relocation"}[j.location_group],
            "posted": (j.posted or "")[:10], "apply_url": j.apply_url}
     if m:
-        out |= {"fit_score": m.score, "fit": m.band}
+        out |= {"fit_score": m.score, "fit": m.band, "why": m.reason}
     if j.relocation_quote:
         out["relocation_help"] = j.relocation_quote
     return {k: v for k, v in out.items() if v not in (None, "")}
@@ -118,9 +118,29 @@ def _resolve(ctx: Context, ref: str) -> Job | None:
     return best if best_hits >= max(1, len(words) // 2) else None
 
 
+PLACE_BONUS = {"home": 6, "remote": 4, "other": 0}   # the user's own areas and remote come first
+PER_COMPANY = 2                                     # at most this many jobs from one company in a list
+
+
+def _rank_key(ctx: Context, j: Job):
+    m = ctx.scores.get(j.id)
+    return ((m.score if m else 0) + PLACE_BONUS.get(j.location_group, 0), j.posted or "")
+
+
+def _diverse(jobs: list[Job], cap: int = PER_COMPANY) -> list[Job]:
+    """Keep the order, but no more than `cap` jobs from one company."""
+    seen = collections.Counter()
+    out = []
+    for j in jobs:
+        key = j.company.strip().lower()
+        if seen[key] < cap:
+            seen[key] += 1
+            out.append(j)
+    return out
+
+
 def _ranked(ctx: Context) -> list[Job]:
-    return sorted(ctx.jobs, key=lambda j: (ctx.scores[j.id].score if j.id in ctx.scores else 0, j.posted or ""),
-                  reverse=True)
+    return sorted(ctx.jobs, key=lambda j: _rank_key(ctx, j), reverse=True)
 
 
 # ---------------------------------------------------------------- tools
@@ -170,18 +190,22 @@ def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_
     if not out and location != "any":
         out = _matching(ctx, words, 1 if words else 0, "any", None, min_fit_score)
         relaxed = f"No {location} jobs matched, so these are from any location."
-    if sort == "newest" or not ctx.scores:
+    if sort == "newest":
         out.sort(key=lambda j: j.posted or "", reverse=True)
     else:
-        out.sort(key=lambda j: (ctx.scores[j.id].score if j.id in ctx.scores else 0, j.posted or ""), reverse=True)
+        out.sort(key=lambda j: _rank_key(ctx, j), reverse=True)
     limit = max(1, min(int(limit or 5), 10))
-    picked = out[:limit]
+    picked = _diverse(out)[:limit]
     ctx.last_results = [j.id for j in picked]
     ctx.attachments.append({"type": "jobs", "ids": ctx.last_results})
     if picked:
         ctx.last_job = picked[0].id
     summary = (f"Found {len(out)} matching internships; showing the top {len(picked)}." if picked
                else "No internships in the feed match, even after widening the search.")
+    if picked and not ctx.resume_text.strip():
+        summary += (" There is NO resume uploaded, so these are NOT matched to the user's resume: they're ranked by "
+                    "location preference and how new they are. Say this first, and tell them to upload their resume "
+                    "on the Profile tab to get fit scores.")
     return {"summary": " ".join(x for x in (summary, relaxed) if x), "total_matching": len(out),
             "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked, 1)],
             "note": "" if ctx.scores else "No resume uploaded yet, so there are no fit scores."}
@@ -414,17 +438,17 @@ def run_tool(ctx: Context, name: str, args: dict) -> dict:
 # ---------------------------------------------------------------- prompt
 def system_prompt(ctx: Context) -> str:
     p = ctx.prefs
-    top = sorted(ctx.jobs, key=lambda j: -(ctx.scores[j.id].score if j.id in ctx.scores else 0))[:5]
+    top = _diverse(_ranked(ctx))[:5]
     top_lines = "\n".join(
         f"- {j.company}: {j.title} ({_brief(ctx, j)['where']}"
         + (f", fit {ctx.scores[j.id].score}" if j.id in ctx.scores else "") + ")" for j in top)
     counts = collections.Counter(v["status"] for v in db.statuses(ctx.conn).values())
-    return f"""You are Sōsuke, a warm, direct career coach inside the user's internship app. Today is {dt.date.today():%A, %B %d, %Y}.
+    return f"""You are Sōsuke, a direct, practical career coach inside the user's internship app. Today is {dt.date.today():%A, %B %d, %Y}.
 
 The user: {p.name or "a student"}, graduating {p.grad_year or "(unknown year)"}, pursuing a {p.degree_level}'s degree.
 Looking for: {p.season} internships in {", ".join(p.fields)}.
 Where: {", ".join(p.home_areas)}, U.S. remote, or elsewhere only with relocation help. No traditional finance, nothing handling sensitive data.
-Skills on their resume: {", ".join(p.skills[:25]) or "no resume uploaded yet"}.
+Resume: {("uploaded. Skills on it: " + ", ".join(p.skills[:25])) if ctx.resume_text.strip() else "NOT uploaded yet (no fit scores). If they ask about their resume or fit, say so briefly, then still search and help"}.
 Feed right now: {len(ctx.jobs)} internships fit their preferences. Tracked: {dict(counts) or "none yet"}.
 Top matches:
 {top_lines or "- (none)"}
@@ -432,11 +456,13 @@ Top matches:
 Rules:
 - Use tools for any fact about jobs, scores, dates or documents. Never make up companies, jobs, links, scores or dates.
 - Act, don't ask: if the user says "the first one", "the second job" or "it", call the tool with that ("1", "2", "it"). Sōsuke knows which job they mean.
-- Each tool result starts with a "summary". Base your answer on it.
-- When you list jobs, number them like the tool did, give company, title, where, and fit score, then one short line on why. The app shows clickable job cards under your reply, so don't paste long links.
+- Each tool result starts with a "summary". Base your answer on it. If it says something is missing (like the resume), say that in one sentence first, then still help.
+- If there's no resume and they ask what to apply for, still call search_jobs (no keywords) so they see the best options by location, then say these aren't matched to a resume yet.
+- No greetings or filler. Don't start with "Here are…", "Sure", "Great question" or similar, and don't end with an offer or question like "Would you like…?" or "Let me know…". Start with the answer.
+- When a tool found jobs, the app shows each one as a card (company, title, place, fit score, reason, Apply button) right under your reply. So DON'T list the jobs again. Instead write 1–3 short sentences: which one to start with and why (use the "why" and fit facts), and anything worth noticing (e.g. most need relocation, or a missing skill that keeps coming up). Refer to jobs by number ("#2").
 - Never claim the user has a skill or experience their resume doesn't show. If they ask you to add one, say they should only add it if it's true.
 - Only call mark_applied when the user says they applied.
-- Keep answers short and practical: a few sentences or a short list. Plain language."""
+- Be short, specific and plain. No generic praise ("great opportunity", "perfect fit")."""
 
 
 # ---------------------------------------------------------------- the loop

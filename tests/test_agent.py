@@ -155,3 +155,20 @@ def test_chats_are_saved_listed_renamed_and_deleted(tmp_path):
     assert db.list_chats(c)[0]["title"] == "Renamed"
     db.delete_chat(c, cid)
     assert db.list_chats(c) == [] and db.load_chat(c, cid) is None
+
+
+def test_search_prefers_home_and_remote_and_caps_each_company(tmp_path):
+    from sosuke import agent, db
+    from sosuke.models import Job
+    from sosuke.profile import Preferences
+    c = db.connect(tmp_path / "t.db")
+    jobs = [Job("t", f"Data Analyst Intern {i}", "BigCo", "Remote, US", f"u{i}", posted="2026-11-30")
+            for i in range(4)] + [Job("t", "Data Analyst Intern", "HomeCo", "Denver, CO", "h", posted="2026-11-01")]
+    db.save_jobs(c, jobs)
+    ctx = agent.Context.build(c, Preferences(), "", model="t")
+    for j in ctx.jobs:
+        j.location_group = "home" if j.company == "HomeCo" else "remote"
+    r = agent.search_jobs(ctx, "data analyst")
+    names = [x["company"] for x in r["jobs"]]
+    assert names[0] == "HomeCo" and names.count("BigCo") == 2
+    assert "NO resume uploaded" in r["summary"]
