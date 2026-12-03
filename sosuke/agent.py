@@ -214,7 +214,9 @@ def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_
             "where_these_are": places,
             "how_to_reply": "The jobs are shown to the user as numbered cards under your reply, in this order. "
                             "Do NOT list them. Write 1-2 sentences: which to start with (#1 or #2) and why, "
-                            "using only facts in this result. If you mention locations, use where_these_are "
+                            "using only facts in this result. Mention ONLY #1 and #2 (you have no details on the others, "
+                            "so never describe #3 or later). Name missing skills only from each job's \"why\". "
+                            "If you mention locations, use where_these_are "
                             "exactly; don't guess.",
             # Full details for the top 2 only, so the reply picks where to start instead of reading out every card.
             "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked[:2], 1)],
@@ -237,7 +239,7 @@ def explain_score(ctx: Context, job: str) -> dict:
             "requirement_flags": m.flags,
             "how_to_reply": f"Explain THIS score, not the list. Start with: '{j.company} scored {m.score} ({m.band})'. "
                             "Then one sentence on the skills it wants that the user has, one on what's missing or "
-                            "any requirement flag, and one tip (e.g. learn the missing skill, or click Tailor). "
+                            "any requirement flag (if nothing is missing, skip that sentence entirely), and one tip (e.g. learn the missing skill, or click Tailor). "
                             "Don't repeat your previous answer.",
             "how_scores_work": "60% meaning match (text similarity, skill overlap, role fit), "
                                "25% must-haves (degree level, graduation year), 15% location and freshness"}

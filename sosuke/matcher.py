@@ -63,7 +63,11 @@ _NICE = {"sql": "SQL", "python": "Python", "excel": "Excel", "power bi": "Power 
          "css": "CSS", "react": "React", "figma": "Figma", "agile": "Agile", "scrum": "Scrum", "git": "Git",
          "looker": "Looker", "salesforce": "Salesforce", "powerpoint": "PowerPoint", "sas": "SAS", "spss": "SPSS",
          "api": "API", "apis": "APIs", "etl": "ETL", "ml": "ML", "ai": "AI", "nlp": "NLP", "crm": "CRM",
-         "google analytics": "Google Analytics", "snowflake": "Snowflake", "dbt": "dbt", "kpi": "KPI", "kpis": "KPIs"}
+         "google analytics": "Google Analytics", "snowflake": "Snowflake", "dbt": "dbt", "kpi": "KPI", "kpis": "KPIs",
+         "microsoft word": "Microsoft Word", "outlook": "Outlook", "matlab": "MATLAB", "numpy": "NumPy",
+         "pandas": "pandas", "tensorflow": "TensorFlow", "pytorch": "PyTorch", "docker": "Docker",
+         "kubernetes": "Kubernetes", "linux": "Linux", "microsoft office": "Microsoft Office",
+         "google sheets": "Google Sheets", "spark": "Spark", "kafka": "Kafka", "hubspot": "HubSpot"}
 
 
 def nice(skill: str) -> str:
