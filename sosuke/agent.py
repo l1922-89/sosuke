@@ -624,6 +624,10 @@ _SMALL_TALK = re.compile(r"^\W*(hi|hello|hey|yo|thanks|thank you|thx|ok(ay)?|coo
                          r"\b[\w\s!.,']{0,20}$", re.I)
 
 
+_ONE_JOB = re.compile(r"#\s?\d|\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|top)\s+(one|job|match|role)\b|"
+                     r"\b(apply|fit|good)\b.*\b(it|this one|that one|this job|that job)\b", re.I)
+
+
 def named_company(ctx: Context, text: str) -> str:
     """A company from the feed that the message names ("Should I apply to Centene?"), or ""."""
     low = (text or "").lower()
@@ -689,6 +693,9 @@ def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Cal
     if company and re.search(r"\b(apply|fit|worth|about|think|good|score|match|should)\b", asked, re.I) \
             and not re.search(r"\b(find|search|list|show|more|other|similar|like|write|cover|tailor|prep)\b",
                               asked, re.I):
+        pre = "explain_score"
+    # "Should I apply to the first one / #2 / it?" is about one job, not a new search.
+    if pre == "search_jobs" and _ONE_JOB.search(asked):
         pre = "explain_score"
     if pre:
         turn.tools_used.append(pre)

@@ -230,3 +230,13 @@ def test_search_args_are_read_from_the_question():
 def test_never_advise_adding_missing_skills():
     assert agent.clean_reply("You lack Power BI. Add these to strengthen your applications.") == \
         "You lack Power BI. Learn these to strengthen your applications."
+
+
+def test_questions_about_one_job_explain_it(ctx):
+    agent.search_jobs(ctx, keywords="analyst")
+    chat, seen = _fake_model([("ok", [])])
+    turn = agent.Turn()
+    "".join(agent.respond(ctx, [{"role": "user", "content": "Should I apply to the first one?"}], chat_fn=chat,
+                          turn=turn))
+    assert turn.tools_used == ["explain_score"]
+    assert agent._ONE_JOB.search("what are my best matches") is None
