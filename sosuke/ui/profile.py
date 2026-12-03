@@ -100,14 +100,23 @@ def _smart_matching(prefs) -> None:
                    "every 15 minutes, checking the skills each job really requires and any relocation help.")
 
 
+_UNLOCKS: dict = {}
+
+
 def _skill_unlocks(prefs, resume_text: str) -> None:
     """Skills you don't have yet that would move the most jobs up a fit band."""
     conn = get_conn()
     jobs, _ = enrich.jobs_and_scores(conn, prefs, resume_text)
     store = enrich.Store(enrich.load(conn))
-    if any(a.vec for a in store.jobs.values()):
-        store.resume_vec = enrich.resume_vector(conn, resume_text)
-    unlocks = [u for u in matcher.skill_unlocks(jobs, resume_text, prefs, store) if u.jobs_asking]
+    # Rescoring every job a dozen times is slow, so it's redone only when its inputs change.
+    sig = (hash(resume_text), repr(prefs), tuple(j.id for j in jobs), sum(bool(a.vec) for a in store.jobs.values()),
+           sum(bool(a.skills) for a in store.jobs.values()))
+    if _UNLOCKS.get("sig") != sig:
+        if any(a.vec for a in store.jobs.values()):
+            store.resume_vec = enrich.resume_vector(conn, resume_text)
+        _UNLOCKS.update(sig=sig, value=[u for u in matcher.skill_unlocks(jobs, resume_text, prefs, store)
+                                         if u.jobs_asking])
+    unlocks = _UNLOCKS["value"]
     if not unlocks:
         return
     st.subheader("Skills that would unlock more jobs")

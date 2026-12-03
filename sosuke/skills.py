@@ -49,8 +49,13 @@ def find_skills(text: str, ignore: str = "") -> list[str]:
 
     `ignore` is removed first (e.g. the company name, so "Figma" the company isn't "figma" the skill).
     """
+    return list(_find_skills(text or "", ignore))
+
+
+@lru_cache(maxsize=20000)  # the same postings are scanned on every page refresh; remember the answer
+def _find_skills(text: str, ignore: str) -> tuple[str, ...]:
     low = (text or "").lower()
     if ignore.strip():
         low = low.replace(ignore.lower(), " ")
     forms, _ = vocabulary()
-    return [canon for canon, fs in forms.items() if any(_rx(f).search(low) for f in fs)]
+    return tuple(canon for canon, fs in forms.items() if any(_rx(f).search(low) for f in fs))

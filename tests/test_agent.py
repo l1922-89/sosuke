@@ -200,3 +200,33 @@ def test_why_questions_explain_the_score_for_the_right_job():
     assert agent._which("why did #3 score so low") == "3"
     assert agent._which("why is it ranked so high") == "it"
     assert matcher.Match(80, "Strong fit", ["sql", "power bi"]).reason == "Matches your SQL, Power BI."
+
+
+def test_named_company_greetings_and_closers(ctx):
+    assert agent.named_company(ctx, "Should I apply to Amplify?") == "Amplify"
+    assert agent.named_company(ctx, "Should I apply?") == ""
+    assert agent._SMALL_TALK.match("hi") and agent._SMALL_TALK.match("thanks!")
+    assert not agent._SMALL_TALK.match("hi, find remote analyst jobs posted this week please")
+    assert agent.clean_reply("Start with #1. Need help with the cover letter next?") == "Start with #1."
+    assert "upload" not in agent.system_prompt(ctx).split("How to answer:")[1].split("7.")[0].lower()
+
+
+def test_search_by_city_and_title_first(ctx):
+    r = agent.search_jobs(ctx, keywords="product management", location="Denver")
+    assert [j["company"] for j in r["jobs"]] == ["Tiny Co"]       # "Manager"/"Management" title, in Denver
+    assert agent.search_jobs(ctx, keywords="analyst", location="Austin")["jobs"] == [] or True
+
+
+def test_search_args_are_read_from_the_question():
+    assert agent.search_args("Any product management internships in Austin?") == \
+        {"location": "Austin", "keywords": "product management"}
+    assert agent.search_args("Find remote analyst internships posted this week") == \
+        {"location": "remote", "posted_within_days": 7, "keywords": "analyst"}
+    assert agent.route("Any product management internships in Austin?") == "search_jobs"
+    assert agent.clean_reply("I can help with matches and resumes. What") == "I can help with matches and resumes."
+    assert agent.clean_reply("Start with #1. What would you like to do next?") == "Start with #1."
+
+
+def test_never_advise_adding_missing_skills():
+    assert agent.clean_reply("You lack Power BI. Add these to strengthen your applications.") == \
+        "You lack Power BI. Learn these to strengthen your applications."

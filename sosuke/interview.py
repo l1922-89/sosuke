@@ -56,7 +56,7 @@ def write(job: Job, resume_text: str, missing: list[str], model: str = llm.DEFAU
 
             chat = ollama.chat
         kw = {"think": False} if model.startswith("qwen3") else {}
-        r = chat(model=model, options={"temperature": 0.4},
+        r = chat(model=model, options={"temperature": 0.4, "num_ctx": llm.CONTEXT_TOKENS}, keep_alive=llm.KEEP_ALIVE,
                  messages=[{"role": "user", "content": build_prompt(job, resume_text, missing)}], **kw)
         text = r.message.content if hasattr(r, "message") else r["message"]["content"]
     except Exception as e:  # noqa: BLE001

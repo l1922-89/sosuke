@@ -10,9 +10,14 @@ DEFAULT_MODEL = "qwen3:8b"
 # A timestamp file (not a variable) so the separate hourly background check sees it too.
 CHAT_FLAG = Path(__file__).resolve().parent.parent / "data" / ".chatting"
 CHAT_PAUSE_SEC = 180
+# Every call uses the same window size and keeps the model loaded: Ollama reloads the whole model
+# (10-20 s) whenever the window size changes, which made chat answers wait behind background reads.
+CONTEXT_TOKENS = 12288
+KEEP_ALIVE = "30m"
 
 
-def mark_chatting(flag: Path = CHAT_FLAG) -> None:
+def mark_chatting(flag: Path | None = None) -> None:
+    flag = flag or CHAT_FLAG
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.touch()
@@ -20,8 +25,9 @@ def mark_chatting(flag: Path = CHAT_FLAG) -> None:
         pass
 
 
-def chat_active(flag: Path = CHAT_FLAG, now: float | None = None) -> bool:
+def chat_active(flag: Path | None = None, now: float | None = None) -> bool:
     """True if the user sent or got a chat message in the last few minutes."""
+    flag = flag or CHAT_FLAG
     try:
         return (now or time.time()) - flag.stat().st_mtime < CHAT_PAUSE_SEC
     except OSError:
@@ -45,7 +51,8 @@ def stream_chat(messages: list[dict], model: str = DEFAULT_MODEL) -> Iterator[st
     import ollama
 
     kwargs = {"think": False} if model.startswith("qwen3") else {}
-    for chunk in ollama.chat(model=model, messages=messages, stream=True, **kwargs):
+    for chunk in ollama.chat(model=model, messages=messages, stream=True,
+                             options={"num_ctx": CONTEXT_TOKENS}, keep_alive=KEEP_ALIVE, **kwargs):
         text = chunk.message.content or ""
         if text:
             yield text

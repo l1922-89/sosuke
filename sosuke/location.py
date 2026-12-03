@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # Places that count as each home area (the Austin area includes its suburbs).
 AREA_ALIASES: dict[str, list[str]] = {
@@ -80,6 +81,7 @@ def is_outside_us(text: str) -> bool:
     return not any(code in US_STATES for code in re.findall(r"\b([A-Z]{2})\b", text))
 
 
+@lru_cache(maxsize=20000)  # postings don't change between page refreshes
 def relocation_quote(description: str) -> str:
     """Return the sentence offering relocation help, or "" if there is none."""
     if NO_RELOCATION.search(description or ""):

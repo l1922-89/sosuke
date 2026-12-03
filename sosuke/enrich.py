@@ -166,7 +166,7 @@ def read_job(job: Job, model: str = READ_MODEL, chat=None) -> tuple[list[str], s
 
             chat = ollama.chat
         kw = {"think": False} if model.startswith("qwen3") else {}
-        r = chat(model=model, format=_FORMAT, options={"temperature": 0},
+        r = chat(model=model, format=_FORMAT, options={"temperature": 0, "num_ctx": llm.CONTEXT_TOKENS}, keep_alive=llm.KEEP_ALIVE,
                  messages=[{"role": "user", "content": READ_PROMPT.format(text=_job_text(job))}], **kw)
         content = r.message.content if hasattr(r, "message") else r["message"]["content"]
         data = json.loads(content)

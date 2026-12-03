@@ -30,7 +30,7 @@ from .models import Job
 from .profile import Preferences
 
 MAX_TOOL_ROUNDS = 5
-CONTEXT_TOKENS = 12288  # the model's working memory for one chat turn
+CONTEXT_TOKENS = llm.CONTEXT_TOKENS
 HISTORY_CHARS = 12000   # older turns are dropped so the prompt fits a small local model
 LOCATIONS = {"home": "home", "remote": "remote", "relocation": "other"}
 
@@ -150,16 +150,28 @@ _STOP = {"internship", "internships", "intern", "interns", "job", "jobs", "role"
          "this", "week", "today", "month", "new", "recent", "latest", "best", "top", "my", "matches"}
 
 
-def _matching(ctx: Context, words: list[str], need: int, location: str, days, min_fit) -> list[Job]:
+def _stem(word: str) -> str:
+    """Loose stem so "management" finds "Manager" and "analyst" finds "Analytics"."""
+    return word[:5] if len(word) > 5 else word
+
+
+def _matching(ctx: Context, words: list[str], need: int, location: str, days, min_fit,
+              titles_only: bool = False) -> list[Job]:
     tracked = db.statuses(ctx.conn)
+    place = (location or "any").strip().lower()
+    stems = [_stem(w) for w in words]
     out = []
     for j in ctx.jobs:
         if tracked.get(j.id, {}).get("status") == "Hidden":
             continue
-        if location in LOCATIONS and j.location_group != LOCATIONS[location]:
-            continue
-        text = f"{j.title} {j.title} {j.company} {j.location} {j.description}".lower()
-        if words and sum(w in text for w in words) < need:
+        if place in LOCATIONS:
+            if j.location_group != LOCATIONS[place]:
+                continue
+        elif place not in ("", "any") and place.split(",")[0].strip() not in f"{j.location} {j.title}".lower():
+            continue  # a city or state, e.g. "Austin"
+        text = f"{j.title} {j.company}".lower() if titles_only else \
+            f"{j.title} {j.title} {j.company} {j.location} {j.description}".lower()
+        if stems and sum(w in text for w in stems) < need:
             continue
         if days:
             try:
@@ -178,7 +190,9 @@ def _matching(ctx: Context, words: list[str], need: int, location: str, days, mi
 def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_within_days: int | None = None,
                 min_fit_score: int | None = None, sort: str = "match", limit: int = 5) -> dict:
     words = [w for w in re.findall(r"[a-z0-9+#/&.-]+", (keywords or "").lower()) if w not in _STOP]
-    out = _matching(ctx, words, len(words), location, posted_within_days, min_fit_score)
+    # Job titles first ("product management" should mean PM roles, not any posting that says "management").
+    out = _matching(ctx, words, len(words), location, posted_within_days, min_fit_score, titles_only=True) or \
+        _matching(ctx, words, len(words), location, posted_within_days, min_fit_score)
     relaxed = ""
     # Nothing found: widen step by step and say what changed, rather than answer "none".
     if not out and posted_within_days:
@@ -407,7 +421,8 @@ SCHEMAS = [
                        "Denver/Boulder/Austin, remote, or relocation). Use for any request to find or list jobs.",
         "parameters": {"type": "object", "properties": {
             "keywords": {"type": "string", "description": "Words that must appear, e.g. 'analyst', 'fintech SQL'."},
-            "location": {"type": "string", "enum": ["any", "home", "remote", "relocation"]},
+            "location": {"type": "string", "description": "any, home, remote, relocation, or a city/state "
+                                                          "the user named, e.g. \"Austin\"."},
             "posted_within_days": {"type": "integer", "description": "1 = today, 7 = this week, 30 = this month."},
             "min_fit_score": {"type": "integer"},
             "sort": {"type": "string", "enum": ["match", "newest"]},
@@ -468,39 +483,48 @@ def system_prompt(ctx: Context) -> str:
         f"- {j.company}: {j.title} ({_brief(ctx, j)['where']}"
         + (f", fit {ctx.scores[j.id].score}" if j.id in ctx.scores else "") + ")" for j in top)
     counts = collections.Counter(v["status"] for v in db.statuses(ctx.conn).values())
+    upload = "" if ctx.resume_text.strip() else " the resume upload on the Profile tab;"
     return f"""You are Sōsuke, a direct, practical career coach inside the user's internship app. Today is {dt.date.today():%A, %B %d, %Y}.
 
 The user: {p.name or "a student"}, graduating {p.grad_year or "(unknown year)"}, pursuing a {p.degree_level}'s degree.
 Looking for: {p.season} internships in {", ".join(p.fields)}.
 Where: {", ".join(p.home_areas)}, U.S. remote, or elsewhere only with relocation help. No traditional finance, nothing handling sensitive data.
-Resume: {("uploaded. Skills on it: " + ", ".join(p.skills[:25])) if ctx.resume_text.strip() else "NOT uploaded yet (no fit scores). If they ask about their resume or fit, say so briefly, then still search and help"}.
+Resume: {("uploaded (never tell them to upload it). Skills on it: " + ", ".join(p.skills[:25]) if p.skills else "uploaded (never tell them to upload it)") if ctx.resume_text.strip() else "NOT uploaded yet (no fit scores). If they ask about their resume or fit, say so briefly, then still search and help"}.
 Feed right now: {len(ctx.jobs)} internships fit their preferences. Tracked: {dict(counts) or "none yet"}.
 Top matches:
 {top_lines or "- (none)"}
 
 How to answer:
 1. Facts come from tools. Use a tool for anything about jobs, scores, dates or documents, and never make up companies, jobs, links, scores, dates, skills or experience.
+   Each new request for jobs (a new field, city, or time) needs a NEW search_jobs call with those keywords and
+   that location; never answer it from cards shown earlier.
 2. Act, don't ask. "the first one", "#2", "it" → call the tool with that ("1", "2", "it"); Sōsuke knows which job they mean. Only ask a question when you truly can't act.
 3. Each tool result has a "summary" (and sometimes "how_to_reply"). Follow them. If something is missing (like the resume), say so in one short sentence, then still help as much as you can.
 4. Lead with the answer in the first sentence. No greeting, no "Here are…", "Sure", "Great question", and no closing offer like "Would you like…?" or "Let me know…".
 5. Be specific: name the company, the number, the date, the skill. Never say "great opportunity", "strong fit" or "aligns with your skills" without saying WHICH skill or fact.
 6. End with one concrete next step when there is one. Only point to things that really exist: the Apply, Save or
-   Tailor button on a job card; the follow-up email in the To do list on the Applied tab; the resume upload on
-   the Profile tab; or a question they can ask you next. Sōsuke never sends emails or applications itself.
-   Write the step as a normal sentence; never paste this list of buttons.
+   Tailor button on a job card; the follow-up email in the To do list on the Applied tab;{upload} or a question
+   they can ask you next. Sōsuke never sends emails or applications itself.
+   Write the step as a normal sentence; never paste this list of buttons. Don't repeat a step you already
+   gave earlier in this chat.
 7. Job cards appear under your reply automatically. Never walk through the jobs one by one: mention at most the
-   2 most important by number (#1, #3) and say why, using only the facts the tool gave for THAT job.
+   2 most important by number (#1, #2) and say why, using only the facts the tool gave for THAT job.
 8. Format: short paragraphs. Use **bold** for a company or a date that matters. Use a bulleted list only for 3+
    separate items (dates, skills, steps). Keep most answers under 70 words. Say "I", not "we" or "Sōsuke".
-9. Never claim the user has a skill or experience their resume doesn't show. Only call mark_applied when they
+9. Never claim the user has a skill or experience their resume doesn't show, and never tell them to add a skill
+   to their resume that they don't have (not even "add these"): say to learn it, or build a small project
+   with it, and add it once that's done. Only call mark_applied when they
    say they applied.
+10. Greetings and small talk ("hi", "thanks"): one short sentence on what you can help with (finding and
+   explaining matches, skills to learn, dates, tailoring a resume or cover letter). Don't pitch a job.
+11. When they name a company, talk about THAT company's job, never a different one.
 
 Examples of the STYLE to use. [Brackets] are placeholders: never copy these names or facts, always use the
 real ones from the tool results.
 
 User: what are my best matches?
 (after search_jobs, resume uploaded)
-Start with **#1, [Company]**: it's in [city] and asks for [skill] and [skill], both on your resume. #3 is also
+Start with **#1, [Company]**: it's in [city] and asks for [skill] and [skill], both on your resume. #2 is also
 close, but it wants [missing skill], which you don't have yet. Click Tailor on #1 to fit your resume to it.
 
 User: what should I apply for?
@@ -530,13 +554,15 @@ def _ollama_chat(model, messages, tools):
     kwargs = {"think": False} if model.startswith("qwen3") else {}
     # Ollama's default 4k-token window is too small for the instructions, tools and results together.
     return ollama.chat(model=model, messages=messages, tools=tools, stream=True,
-                       options={"num_ctx": CONTEXT_TOKENS}, **kwargs)
+                       options={"num_ctx": CONTEXT_TOKENS}, keep_alive=llm.KEEP_ALIVE, **kwargs)
 
 
 _OPENERS = re.compile(r"^\s*(sure|certainly|of course|absolutely|great question|good question|okay|ok|alright)"
                       r"[!,.:]*\s+", re.I)
-_CLOSERS = re.compile(r"\n*\s*(let me know[^\n]*|would you like[^\n]*\?|feel free to[^\n]*|"
-                      r"is there anything else[^\n]*\?|i hope this helps[^\n]*|happy to help[^\n]*)\s*$", re.I)
+_CLOSERS = re.compile(r"(?:^|(?<=[.!?])\s+|\n+)[^.!?\n]*\b(let me know|would you like|feel free to|"
+                      r"is there anything else|need help|want me to|shall i|do you want|i hope this helps|"
+                      r"happy to help|what would you like|anything else)\b[^\n]*$", re.I)
+_DANGLING = re.compile(r"(?:(?<=[.!?])|^)\s+[A-Z][a-z]{0,10}$")  # a reply cut off after one word ("... What")
 
 
 def clean_reply(text: str) -> str:
@@ -546,6 +572,10 @@ def clean_reply(text: str) -> str:
     text = re.sub(r"\n+\s*Job cards under your reply:[^\n]*", "", text)  # echoed instructions
     for _ in range(2):
         text = _CLOSERS.sub("", text).rstrip()
+    text = _DANGLING.sub("", text).rstrip()
+    # Never advise listing skills the user doesn't have; say to learn them.
+    text = re.sub(r"\bAdd (these|them|this|these skills|this skill)\b(?! to your resume once)", r"Learn \1", text)
+    text = re.sub(r"\b[Aa]dd (these|them|this|these skills|this skill) to your resume\b", r"learn \1", text)
     return text[:1].upper() + text[1:] if text else text
 
 
@@ -590,9 +620,59 @@ def _which(text: str) -> str:
     return word or "it"
 
 
+_SMALL_TALK = re.compile(r"^\W*(hi|hello|hey|yo|thanks|thank you|thx|ok(ay)?|cool|good (morning|afternoon|evening))"
+                         r"\b[\w\s!.,']{0,20}$", re.I)
+
+
+def named_company(ctx: Context, text: str) -> str:
+    """A company from the feed that the message names ("Should I apply to Centene?"), or ""."""
+    low = (text or "").lower()
+    seen = [ctx.by_id(i) for i in ctx.last_results] + _ranked(ctx)
+    for j in seen:
+        name = (j.company or "").lower().strip()
+        if len(name) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", low):
+            return j.company
+    return ""
+
+
+_JOB_ASK = re.compile(r"\b(find|show|search|any|list|look(ing)? for|are there|got)\b.*\b(internships?|jobs?|roles?|"
+                      r"positions?|openings?)\b|\b(internships?|jobs?|roles?)\b.*\b(in|near|remote|posted)\b", re.I)
+_FILLER = _STOP | {"are", "there", "is", "what", "which", "can", "you", "i", "get", "look", "looking", "list",
+                   "search", "got", "near", "openings", "opening", "please", "of", "to", "on", "at", "past", "last",
+                   "days", "day", "summer", "2027", "us", "u.s.", "usa", "relocation", "relocate", "home", "area"}
+
+
+def search_args(text: str) -> dict:
+    """search_jobs arguments read straight from a question like "Any PM internships in Austin this week?"."""
+    low = text.lower()
+    args: dict = {}
+    city = re.search(r"\b(?:in|near|around)\s+([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+)?(?:,\s*[A-Z]{2})?)", text)
+    if re.search(r"\bremote\b", low):
+        args["location"] = "remote"
+    elif re.search(r"\brelocat", low):
+        args["location"] = "relocation"
+    elif re.search(r"\b(near me|home area|close to home|my area)\b", low):
+        args["location"] = "home"
+    elif city:
+        args["location"] = city.group(1)
+    if re.search(r"\btoday\b|\b24 hours\b", low):
+        args["posted_within_days"] = 1
+    elif re.search(r"\b(this|past|last) week\b|\b7 days\b", low):
+        args["posted_within_days"] = 7
+    elif re.search(r"\b(this|past|last) month\b|\b30 days\b", low):
+        args["posted_within_days"] = 30
+    place = {w.lower().strip(",.") for w in (city.group(1).split() if city else [])}
+    words = [w for w in re.findall(r"[a-z0-9+#/&.-]+", low)
+             if w not in _FILLER and w not in place and not w.isdigit()]
+    if words:
+        args["keywords"] = " ".join(words)
+    return args
+
+
 def route(text: str) -> str:
     """The tool to run before the model answers, or "" to let the model decide."""
-    return next((tool for pat, tool in ROUTES if pat.search(text or "")), "")
+    tool = next((tool for pat, tool in ROUTES if pat.search(text or "")), "")
+    return tool or ("search_jobs" if _JOB_ASK.search(text or "") else "")
 
 
 def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Callable[[str], None] | None = None,
@@ -603,12 +683,19 @@ def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Cal
     """
     turn = turn if turn is not None else Turn()
     messages = [{"role": "system", "content": system_prompt(ctx)}, *recent(history)]
-    pre = route(history[-1]["content"]) if history and history[-1]["role"] == "user" else ""
+    asked = history[-1]["content"] if history and history[-1]["role"] == "user" else ""
+    pre = "" if _SMALL_TALK.match(asked) else route(asked)
+    company = named_company(ctx, asked) if pre in ("search_jobs", "explain_score", "") and asked else ""
+    if company and re.search(r"\b(apply|fit|worth|about|think|good|score|match|should)\b", asked, re.I) \
+            and not re.search(r"\b(find|search|list|show|more|other|similar|like|write|cover|tailor|prep)\b",
+                              asked, re.I):
+        pre = "explain_score"
     if pre:
         turn.tools_used.append(pre)
         if status:
             status(TOOL_LABELS.get(pre, pre))
-        args = {"job": _which(history[-1]["content"])} if pre == "explain_score" else {}
+        args = {"job": company or _which(asked)} if pre == "explain_score" else \
+            search_args(asked) if pre == "search_jobs" and not ROUTES[0][0].search(asked) else {}
         result = run_tool(ctx, pre, args)
         messages.append({"role": "assistant", "content": "",
                          "tool_calls": [{"function": {"name": pre, "arguments": args}}]})

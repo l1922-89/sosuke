@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from .location import classify, is_outside_us
 from .models import Job
@@ -12,8 +13,13 @@ _OTHER_SEASON = re.compile(r"\b(fall|autumn|spring|winter)\b|\bpart[- ]time\b|\b
 _YEAR = re.compile(r"\b(20\d\d)\b")
 
 
+@lru_cache(maxsize=4096)
+def _word_rx(word: str) -> re.Pattern:
+    return re.compile(rf"(?<![a-z]){re.escape(word.lower())}(?![a-z])")
+
+
 def _has_word(text: str, word: str) -> bool:
-    return re.search(rf"(?<![a-z]){re.escape(word.lower())}(?![a-z])", text.lower()) is not None
+    return _word_rx(word).search(text.lower()) is not None
 
 
 def is_internship(job: Job) -> bool:

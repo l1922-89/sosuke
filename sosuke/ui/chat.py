@@ -119,7 +119,7 @@ CSS = """<style>
 .cc-label { font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary);
   margin: .9rem 0 .2rem .5rem; }
 
-.st-key-cc_main { max-width: 760px; margin: 0 auto; width: 100%; }
+.st-key-cc_main { max-width: 760px; margin: 0 auto; width: 100%; min-height: calc(100vh - 230px); }
 .st-key-cc_main [data-testid="stVerticalBlock"] { gap: .5rem; }
 .st-key-cc_head { align-items: flex-end; }
 .st-key-cc_head [data-testid="stPopover"] { margin-left: auto; width: fit-content; }
@@ -134,6 +134,8 @@ CSS = """<style>
   background: var(--surface-muted); border-radius: 12px; padding: .45rem .85rem;
   margin: 1rem 0 .25rem auto; max-width: 80%; width: fit-content; }
 .st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) p { margin: 0; }
+.st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"])
+  [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
 .st-key-cc_main [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) * {
   overflow: visible; min-height: 0; }
 .cc-tool { font-size: .78rem; color: var(--text-secondary); margin: .05rem 0 .2rem; display: flex;
@@ -154,13 +156,18 @@ CSS = """<style>
 .st-key-cc_main [class*="st-key-cc_job_"] button p { font-size: .76rem; }
 
 /* Input pinned to the bottom of the window */
-.st-key-cc_input { position: sticky; bottom: 0; z-index: 4; background: var(--page-bg);
-  padding: .6rem 0 .5rem; margin-top: .5rem; }
+/* Streamlit wraps each container in a stLayoutWrapper, so position the wrappers. */
+.st-key-cc_main > [data-testid="stLayoutWrapper"]:has(> .st-key-cc_input) {
+  position: sticky; bottom: 0; z-index: 4; margin-top: auto; }
+.st-key-cc_main > [data-testid="stLayoutWrapper"]:has(> .st-key-cc_examples) { margin-top: auto; }
+.st-key-cc_main > [data-testid="stLayoutWrapper"]:has(> .st-key-cc_examples)
+  + [data-testid="stLayoutWrapper"]:has(> .st-key-cc_input) { margin-top: 0; }
+.st-key-cc_input { background: var(--page-bg); padding: .6rem 0 .9rem; }
 .st-key-cc_main [data-testid="stChatInput"] { border-radius: 14px; border: 1px solid var(--border);
   background: var(--surface); box-shadow: 0 1px 8px rgba(0,0,0,.05); }
 .st-key-cc_main [data-testid="stChatInput"] > div { background: transparent; border: none; }
 .st-key-cc_main [data-testid="stChatInput"] textarea { font-size: .92rem; background: transparent; }
-.st-key-cc_examples { display: flex; flex-flow: row wrap; gap: .35rem; margin-top: .2rem; }
+.st-key-cc_examples { display: flex; flex-flow: row wrap; gap: .4rem; justify-content: center; }
 .st-key-cc_examples > div { width: auto !important; flex: 0 0 auto; }
 .st-key-cc_examples button { border: 1px solid var(--border); border-radius: 999px; padding: .18rem .7rem;
   min-height: 0; background: transparent; }
@@ -281,13 +288,19 @@ def _conversation(conn, scores: dict) -> None:
                 _actions(i, m["content"], last=i == len(st.session_state.messages) - 1)
     live = st.container()  # the new turn streams here, above the input
 
+    # Suggestions sit above the box, and only on an empty chat that isn't already sending something.
+    # A fixed slot, emptied (not just skipped) once the chat starts, so no faded copies linger.
+    slot = st.empty()
+    if st.session_state.messages or prompt or st.session_state.get("chat_in"):
+        slot.empty()
+    else:
+        with slot.container(key="cc_examples"):
+            for ex in EXAMPLES:
+                if st.button(ex, key=f"ex_{ex}", type="tertiary"):
+                    st.session_state.cc_pending = ex  # rerun first, so the suggestions disappear at once
+                    st.rerun()
     with st.container(key="cc_input"):
-        typed = st.chat_input("Ask Sōsuke anything…", key="chat_in")
-        if not st.session_state.messages:
-            with st.container(key="cc_examples"):
-                for ex in EXAMPLES:
-                    if st.button(ex, key=f"ex_{ex}", type="tertiary"):
-                        prompt = ex
+        typed = st.chat_input("Ask Sōsuke anything…", key="chat_in", disabled=bool(prompt))
         st.markdown(f'<div class="cc-hint">{html.escape(model)} · runs on this computer</div>',
                     unsafe_allow_html=True)
     prompt = typed or prompt
@@ -360,10 +373,11 @@ def _turn(conn, prompt: str, model: str) -> None:
     with st.chat_message("user"):
         st.markdown(prompt)
     with st.chat_message("assistant"):
-        st.button("Stop", key="cc_stop", icon=":material/stop_circle:", type="tertiary",
-                  help="Stop this answer and keep what's written so far")
         steps = st.empty()
         steps.markdown(_tool_lines([], "Thinking…"), unsafe_allow_html=True)
+        body = st.container()
+        st.button("Stop", key="cc_stop", icon=":material/stop_circle:", type="tertiary",
+                  help="Stop this answer and keep what's written so far")
 
         def status(label: str) -> None:
             steps.markdown(_tool_lines(turn.tools_used[:-1], label), unsafe_allow_html=True)
@@ -377,10 +391,11 @@ def _turn(conn, prompt: str, model: str) -> None:
                 run["text"] += piece
                 yield piece
         try:
-            reply = st.write_stream(stream())
+            with body:
+                reply = st.write_stream(stream())
         except Exception as e:  # noqa: BLE001 (Ollama errors vary; show them, never crash the page)
             reply = f"Sorry, the model ran into a problem: {e}"
-            st.error(reply)
+            body.error(reply)
     st.session_state.pop("cc_inflight", None)
     llm.mark_chatting()
     reply = reply if isinstance(reply, str) else "".join(map(str, reply))
