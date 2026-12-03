@@ -37,10 +37,10 @@ DARK_TOKENS = {
     "surface": "#252621",
     "surface_muted": "#2E302A",
     "text": "#ECE9E1",
-    "muted": "#A9A69C",
+    "muted": "#BDBAB0",
     "rule": "#3A3C35",
-    "olive": "#A7B596",
-    "olive_hover": "#BCC8AC",
+    "olive": "#B8C9A3",
+    "olive_hover": "#CAD8B8",
     "olive_mid": "#7E8A73",
     "olive_light": "#4A5341",
     "negative": "#D29A80",
@@ -54,16 +54,16 @@ DARK_CSS = r"""
   --surface-hover: #2A2C26;
   --border:        #3A3C35;
   --text-primary:   #ECE9E1;
-  --text-secondary: #A9A69C;
-  --accent:       #A7B596;
-  --accent-hover: #BCC8AC;
+  --text-secondary: #BDBAB0;
+  --accent:       #B8C9A3;
+  --accent-hover: #CAD8B8;
   --accent-soft:  #343B2E;
   --accent-faint: #2A2F25;
   --olive-mid:    #7E8A73;
   --olive-light:  #4A5341;
   --negative:     #D29A80;
   --accent-line:  #48523F;
-  --accent-mid:   #A7B596;
+  --accent-mid:   #B8C9A3;
   --accent-deep:  #D6DEC9;
   color-scheme: dark;
 }
@@ -97,7 +97,7 @@ CSS = r"""
 
   /* Text — contrast on --surface: primary ~14:1, secondary ~5.8:1  */
   --text-primary:   #292923;
-  --text-secondary: #66655D;
+  --text-secondary: #57564F;
 
   /* Accent — dark olive */
   --accent:       #4E5947;    /* ~7:1 on --surface                   */
@@ -2006,7 +2006,8 @@ button[data-testid^="stBaseButton"],
   border: 1px solid var(--accent-line); background: var(--accent-faint); color: var(--accent-mid);
 }
 .fit-pill.fit-strong { background: var(--accent); color: var(--surface); border-color: var(--accent); }
-.fit-pill.fit-good   { background: var(--accent-soft); color: var(--accent-deep); }
+.fit-pill.fit-good   { background: var(--accent-soft); color: var(--accent-deep); border-color: var(--accent-line); }
+.fit-pill.fit-fair   { background: var(--accent-faint); color: var(--accent-mid); border-color: var(--accent-line); }
 .fit-pill.fit-stretch { color: var(--text-secondary); background: transparent; border-color: var(--border); }
 .status-tag {
   margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 600;
@@ -2014,10 +2015,11 @@ button[data-testid^="stBaseButton"],
 }
 .apply-btn {
   flex: none; padding: 6px 14px; border-radius: var(--r-control);
-  background: var(--accent); color: var(--surface) !important;
+  background: transparent; color: var(--accent) !important; border: 1px solid var(--accent-line);
   font-size: 0.85rem; font-weight: 600; text-decoration: none !important;
+  transition: background .15s, color .15s, border-color .15s;
 }
-.apply-btn:hover { background: var(--accent-hover); }
+.apply-btn:hover { background: var(--accent); border-color: var(--accent); color: var(--surface) !important; }
 .apply-full { display: block; text-align: center; padding: 7px 10px; }
 /* Hidden helper buttons that record Apply clicks and returns to the page */
 [class*="st-key-op_"], .st-key-return_ping, [class*="st-key-js_"] { display: none !important; }
