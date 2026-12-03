@@ -40,8 +40,8 @@ Sōsuke finds the jobs on a schedule, scores them against your resume, and gives
 | History in `st.session_state` as `{"role", "content"}` dictionaries | `st.session_state.messages` in [sosuke/ui/chat.py](sosuke/ui/chat.py) |
 | Sends the conversation to a language model | `agent.respond` in [sosuke/agent.py](sosuke/agent.py): system prompt + history to a local Ollama model, streamed with `st.write_stream` |
 | API keys kept out of the code | Job API keys read from `.streamlit/secrets.toml` (git-ignored; template in [.streamlit/secrets.example.toml](.streamlit/secrets.example.toml)). The model is local, so it needs no key |
-| Clear-chat button | **New chat** button, which resets the history |
-| Clear purpose | Page title, a caption under the model picker, example prompts, and the system prompt in `agent.system_prompt` |
+| Clear-chat button | **New chat** button at the top of the Recents sidebar, which resets the history (old chats stay saved under Recents) |
+| Clear purpose | Page title, example prompts shown on an empty chat, the "runs on this computer" note under the input, and the system prompt in `agent.system_prompt` |
 | Clean, commented code and a README | Module docstrings throughout, tests in [tests/](tests/), and this file |
 
 ---
