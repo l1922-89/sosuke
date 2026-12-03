@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -49,6 +50,8 @@ def check_once(status: Status, secrets: dict | None = None) -> None:
 
 def start(secrets: dict | None = None, every_min: int = CHECK_EVERY_MIN) -> Status:
     status = Status()
+    if os.environ.get("SOSUKE_NO_BACKGROUND"):  # for demos and test copies: no automatic checks
+        return status
 
     def loop():
         while True:

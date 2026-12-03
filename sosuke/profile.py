@@ -46,7 +46,7 @@ class Preferences:
         "blackrock", "vanguard", "jpmorgan", "j.p. morgan", "goldman sachs", "morgan stanley",
         "wells fargo", "citigroup", "bank of america", "citadel", "jane street", "two sigma",
         "hudson river trading", "optiver", "susquehanna", "de shaw", "d. e. shaw", "point72",
-        "millennium", "bridgewater",
+        "millennium", "bridgewater", "nasdaq", "fund advisors",
     ])
     # From the resume (editable on the Profile tab):
     skills: list[str] = field(default_factory=list)

@@ -30,6 +30,7 @@ from .models import Job
 from .profile import Preferences
 
 MAX_TOOL_ROUNDS = 5
+CONTEXT_TOKENS = 12288  # the model's working memory for one chat turn
 HISTORY_CHARS = 12000   # older turns are dropped so the prompt fits a small local model
 LOCATIONS = {"home": "home", "remote": "remote", "relocation": "other"}
 
@@ -206,7 +207,15 @@ def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_
         summary += (" There is NO resume uploaded, so these are NOT matched to the user's resume: they're ranked by "
                     "location preference and how new they are. Say this first, and tell them to upload their resume "
                     "on the Profile tab to get fit scores.")
+    groups = collections.Counter(j.location_group for j in picked)
+    places = ", ".join(f"{n} {dict(home='in their home areas', remote='remote', other='need relocation')[g]}"
+                       for g, n in groups.most_common())
     return {"summary": " ".join(x for x in (summary, relaxed) if x), "total_matching": len(out),
+            "where_these_are": places,
+            "how_to_reply": "The jobs are shown to the user as numbered cards under your reply, in this order. "
+                            "Do NOT list them again. Write 1-2 sentences: which number to start with and why, "
+                            "using only facts in this result. If you mention locations, use where_these_are "
+                            "exactly; don't guess.",
             "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked, 1)],
             "note": "" if ctx.scores else "No resume uploaded yet, so there are no fit scores."}
 
@@ -478,7 +487,9 @@ def _ollama_chat(model, messages, tools):
     import ollama
 
     kwargs = {"think": False} if model.startswith("qwen3") else {}
-    return ollama.chat(model=model, messages=messages, tools=tools, stream=True, **kwargs)
+    # Ollama's default 4k-token window is too small for the instructions, tools and results together.
+    return ollama.chat(model=model, messages=messages, tools=tools, stream=True,
+                       options={"num_ctx": CONTEXT_TOKENS}, **kwargs)
 
 
 def recent(history: list[dict], limit: int = HISTORY_CHARS) -> list[dict]:
