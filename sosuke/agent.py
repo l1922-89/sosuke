@@ -213,10 +213,13 @@ def search_jobs(ctx: Context, keywords: str = "", location: str = "any", posted_
     return {"summary": " ".join(x for x in (summary, relaxed) if x), "total_matching": len(out),
             "where_these_are": places,
             "how_to_reply": "The jobs are shown to the user as numbered cards under your reply, in this order. "
-                            "Do NOT list them again. Write 1-2 sentences: which number to start with and why, "
+                            "Do NOT list them. Write 1-2 sentences: which to start with (#1 or #2) and why, "
                             "using only facts in this result. If you mention locations, use where_these_are "
                             "exactly; don't guess.",
-            "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked, 1)],
+            # Full details for the top 2 only, so the reply picks where to start instead of reading out every card.
+            "jobs": [_brief(ctx, j, n) for n, j in enumerate(picked[:2], 1)],
+            "more_cards": (f"#3-#{len(picked)} are also shown as cards; the user can ask about any of them by number."
+                           if len(picked) > 2 else ""),
             "note": "" if ctx.scores else "No resume uploaded yet, so there are no fit scores."}
 
 
@@ -232,6 +235,10 @@ def explain_score(ctx: Context, job: str) -> dict:
     return {"summary": summary, "job": _brief(ctx, j), "score": m.score, "band": m.band,
             "skills_you_have_that_it_wants": m.matched, "skills_it_wants_you_lack": m.missing,
             "requirement_flags": m.flags,
+            "how_to_reply": f"Explain THIS score, not the list. Start with: '{j.company} scored {m.score} ({m.band})'. "
+                            "Then one sentence on the skills it wants that the user has, one on what's missing or "
+                            "any requirement flag, and one tip (e.g. learn the missing skill, or click Tailor). "
+                            "Don't repeat your previous answer.",
             "how_scores_work": "60% meaning match (text similarity, skill overlap, role fit), "
                                "25% must-haves (degree level, graduation year), 15% location and freshness"}
 
@@ -365,8 +372,15 @@ def upcoming_dates(ctx: Context, days: int = 14) -> dict:
 
 def skill_gaps(ctx: Context, **_ignored) -> dict:
     top_n = 30  # always look across the best 30; models pass top_n=1 for "one skill"
-    if not ctx.scores:
-        return {"error": "Upload a resume first so Sōsuke knows which skills you have."}
+    if not ctx.scores:  # no resume: still useful, show what the user's jobs ask for most
+        from .skills import find_skills
+        counts = collections.Counter(s for j in _diverse(_ranked(ctx))[:top_n]
+                                     for s in find_skills(f"{j.title} {j.description}"))
+        top = counts.most_common(6)
+        return {"summary": "No resume is uploaded, so I can't tell which of these the user already has. The skills "
+                           "their top jobs ask for most: " + ", ".join(f"'{s}' ({n} jobs)" for s, n in top)
+                           + ". Tell them to upload their resume on the Profile tab to see which ones they're missing.",
+                "skills_most_asked": [{"skill": s, "jobs_asking": n} for s, n in top]}
     best = sorted(ctx.jobs, key=lambda j: -ctx.scores[j.id].score)[:top_n]
     counts = collections.Counter(s for j in best for s in ctx.scores[j.id].missing)
     top = counts.most_common(8)
@@ -462,16 +476,41 @@ Feed right now: {len(ctx.jobs)} internships fit their preferences. Tracked: {dic
 Top matches:
 {top_lines or "- (none)"}
 
-Rules:
-- Use tools for any fact about jobs, scores, dates or documents. Never make up companies, jobs, links, scores or dates.
-- Act, don't ask: if the user says "the first one", "the second job" or "it", call the tool with that ("1", "2", "it"). Sōsuke knows which job they mean.
-- Each tool result starts with a "summary". Base your answer on it. If it says something is missing (like the resume), say that in one sentence first, then still help.
-- If there's no resume and they ask what to apply for, still call search_jobs (no keywords) so they see the best options by location, then say these aren't matched to a resume yet.
-- No greetings or filler. Don't start with "Here are…", "Sure", "Great question" or similar, and don't end with an offer or question like "Would you like…?" or "Let me know…". Start with the answer.
-- When a tool found jobs, the app shows each one as a card (company, title, place, fit score, reason, Apply button) right under your reply. So DON'T list the jobs again. Instead write 1–3 short sentences: which one to start with and why (use the "why" and fit facts), and anything worth noticing (e.g. most need relocation, or a missing skill that keeps coming up). Refer to jobs by number ("#2").
-- Never claim the user has a skill or experience their resume doesn't show. If they ask you to add one, say they should only add it if it's true.
-- Only call mark_applied when the user says they applied.
-- Be short, specific and plain. No generic praise ("great opportunity", "perfect fit")."""
+How to answer:
+1. Facts come from tools. Use a tool for anything about jobs, scores, dates or documents, and never make up companies, jobs, links, scores, dates, skills or experience.
+2. Act, don't ask. "the first one", "#2", "it" → call the tool with that ("1", "2", "it"); Sōsuke knows which job they mean. Only ask a question when you truly can't act.
+3. Each tool result has a "summary" (and sometimes "how_to_reply"). Follow them. If something is missing (like the resume), say so in one short sentence, then still help as much as you can.
+4. Lead with the answer in the first sentence. No greeting, no "Here are…", "Sure", "Great question", and no closing offer like "Would you like…?" or "Let me know…".
+5. Be specific: name the company, the number, the date, the skill. Never say "great opportunity", "strong fit" or "aligns with your skills" without saying WHICH skill or fact.
+6. End with one concrete next step when there is one. Only point to things that really exist: the Apply, Save or
+   Tailor button on a job card; the follow-up email in the To do list on the Applied tab; the resume upload on
+   the Profile tab; or a question they can ask you next. Sōsuke never sends emails or applications itself.
+   Write the step as a normal sentence; never paste this list of buttons.
+7. Job cards appear under your reply automatically. Never walk through the jobs one by one: mention at most the
+   2 most important by number (#1, #3) and say why, using only the facts the tool gave for THAT job.
+8. Format: short paragraphs. Use **bold** for a company or a date that matters. Use a bulleted list only for 3+
+   separate items (dates, skills, steps). Keep most answers under 70 words. Say "I", not "we" or "Sōsuke".
+9. Never claim the user has a skill or experience their resume doesn't show. Only call mark_applied when they
+   say they applied.
+
+Examples of the STYLE to use. [Brackets] are placeholders: never copy these names or facts, always use the
+real ones from the tool results.
+
+User: what are my best matches?
+(after search_jobs, resume uploaded)
+Start with **#1, [Company]**: it's in [city] and asks for [skill] and [skill], both on your resume. #3 is also
+close, but it wants [missing skill], which you don't have yet. Click Tailor on #1 to fit your resume to it.
+
+User: what should I apply for?
+(no resume; still call search_jobs, then:)
+Your resume isn't uploaded yet, so these are ranked by location and how new they are, not by fit. **#1,
+[Company]** is in [city] and was posted [n] days ago. Upload your resume on the Profile tab and I'll rank them
+by fit.
+
+User: what dates do I have coming up?
+(after upcoming_dates)
+**Today**: follow up on [Company]'s [role] (you applied [n] days ago). The email is ready to copy on the Applied
+tab under To do."""
 
 
 # ---------------------------------------------------------------- the loop
@@ -492,6 +531,22 @@ def _ollama_chat(model, messages, tools):
                        options={"num_ctx": CONTEXT_TOKENS}, **kwargs)
 
 
+_OPENERS = re.compile(r"^\s*(sure|certainly|of course|absolutely|great question|good question|okay|ok|alright)"
+                      r"[!,.:]*\s+", re.I)
+_CLOSERS = re.compile(r"\n*\s*(let me know[^\n]*|would you like[^\n]*\?|feel free to[^\n]*|"
+                      r"is there anything else[^\n]*\?|i hope this helps[^\n]*|happy to help[^\n]*)\s*$", re.I)
+
+
+def clean_reply(text: str) -> str:
+    """Remove a filler opener ("Sure!") and closer ("Let me know if…") the model added anyway."""
+    text = _OPENERS.sub("", text.strip(), count=1)
+    text = re.sub(r"\b[Ww]e (can't|cannot|can|don't|do not|need|will|won't)\b", r"I \1", text)
+    text = re.sub(r"\n+\s*Job cards under your reply:[^\n]*", "", text)  # echoed instructions
+    for _ in range(2):
+        text = _CLOSERS.sub("", text).rstrip()
+    return text[:1].upper() + text[1:] if text else text
+
+
 def recent(history: list[dict], limit: int = HISTORY_CHARS) -> list[dict]:
     """The newest messages that fit in `limit` characters (always at least the last one).
 
@@ -509,6 +564,35 @@ def recent(history: list[dict], limit: int = HISTORY_CHARS) -> list[dict]:
     return out
 
 
+# Questions small models sometimes answer without looking anything up. For these, Sōsuke runs the right
+# tool first, so the answer is always built from real data.
+ROUTES = [
+    (re.compile(r"\b(recommend|best match|top match|matches|what (jobs|internships) should|should i apply|"
+                r"apply (to|for)\b(?! it)|good fit for me)", re.I), "search_jobs"),
+    (re.compile(r"\b(why|explain|how come)\b.*\b(fit|score|match|good|rank)|\bwhy (is|did|does)\b.*\b(#?\d|first|"
+                r"second|third|top|it|that)\b", re.I), "explain_score"),
+    (re.compile(r"\bskills?\b.*\b(learn|open|unlock|missing|gap|need|improve)|"
+                r"\b(learn|open|unlock)\b.*\bskills?\b", re.I), "skill_gaps"),
+    (re.compile(r"\b(dates?|deadlines?|coming up|upcoming|follow[ -]?ups?|this week'?s? (to ?do|tasks))\b", re.I),
+     "upcoming_dates"),
+]
+
+
+def _which(text: str) -> str:
+    """The job a question points at: "#2", "the second one", a company name, or "it"."""
+    low = text.lower()
+    m = re.search(r"#\s?(\d{1,2})\b|\b(\d{1,2})(st|nd|rd|th)\b", low)
+    if m:
+        return m.group(1) or m.group(2)
+    word = next((w for w in ORDINALS if re.search(rf"\b{w}\b", low)), None)
+    return word or "it"
+
+
+def route(text: str) -> str:
+    """The tool to run before the model answers, or "" to let the model decide."""
+    return next((tool for pat, tool in ROUTES if pat.search(text or "")), "")
+
+
 def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Callable[[str], None] | None = None,
             turn: Turn | None = None) -> Iterator[str]:
     """Yield the reply text as it streams, running any tools the model asks for in between.
@@ -517,6 +601,16 @@ def respond(ctx: Context, history: list[dict], chat_fn=_ollama_chat, status: Cal
     """
     turn = turn if turn is not None else Turn()
     messages = [{"role": "system", "content": system_prompt(ctx)}, *recent(history)]
+    pre = route(history[-1]["content"]) if history and history[-1]["role"] == "user" else ""
+    if pre:
+        turn.tools_used.append(pre)
+        if status:
+            status(TOOL_LABELS.get(pre, pre))
+        args = {"job": _which(history[-1]["content"])} if pre == "explain_score" else {}
+        result = run_tool(ctx, pre, args)
+        messages.append({"role": "assistant", "content": "",
+                         "tool_calls": [{"function": {"name": pre, "arguments": args}}]})
+        messages.append({"role": "tool", "tool_name": pre, "content": json.dumps(result, default=str)[:6000]})
     for _ in range(MAX_TOOL_ROUNDS):
         calls, text = [], ""
         for chunk in chat_fn(ctx.model, messages, SCHEMAS):

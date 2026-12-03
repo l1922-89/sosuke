@@ -115,7 +115,7 @@ def test_respond_stops_runaway_tool_loops(ctx):
 
 def test_system_prompt_has_profile_and_rules(ctx):
     sp = agent.system_prompt(ctx)
-    assert "2028" in sp and "Never make up" in sp and "Amplify" in sp
+    assert "2028" in sp and "never make up" in sp and "Amplify" in sp
     assert json.dumps(agent.SCHEMAS)  # schemas are valid JSON
     assert {s["function"]["name"] for s in agent.SCHEMAS} == set(agent.TOOLS)
 
@@ -169,6 +169,34 @@ def test_search_prefers_home_and_remote_and_caps_each_company(tmp_path):
     for j in ctx.jobs:
         j.location_group = "home" if j.company == "HomeCo" else "remote"
     r = agent.search_jobs(ctx, "data analyst")
-    names = [x["company"] for x in r["jobs"]]
+    names = [ctx.by_id(i).company for i in ctx.last_results]   # the cards the user sees
     assert names[0] == "HomeCo" and names.count("BigCo") == 2
     assert "NO resume uploaded" in r["summary"]
+
+
+def test_clean_reply_drops_filler():
+    from sosuke import agent
+    t = "Sure! Start with #1, Trimble.\n\nLet me know if you want more options."
+    assert agent.clean_reply(t) == "Start with #1, Trimble."
+    assert agent.clean_reply("Would you like me to tailor it?") == ""
+    assert agent.clean_reply("#2 is local. Would you like me to tailor it?") == "#2 is local."
+
+
+def test_router_runs_the_right_tool_first():
+    from sosuke import agent
+    assert agent.route("Based off of my resume, what jobs would you recommend that I apply for?") == "search_jobs"
+    assert agent.route("What one skill would open up the most jobs for me?") == "skill_gaps"
+    assert agent.route("What dates do I have coming up?") == "upcoming_dates"
+    assert agent.route("Write a cover letter for it") == ""
+    assert agent.route("I applied to it") == ""
+    assert agent.clean_reply("We can't do that yet.") == "I can't do that yet."
+
+
+def test_why_questions_explain_the_score_for_the_right_job():
+    from sosuke import agent, matcher
+    assert agent.route("Why is the first one a good fit?") == "explain_score"
+    assert agent.route("why did #3 score 72") == "explain_score"
+    assert agent._which("Why is the first one a good fit?") == "first"
+    assert agent._which("why did #3 score so low") == "3"
+    assert agent._which("why is it ranked so high") == "it"
+    assert matcher.Match(80, "Strong fit", ["sql", "power bi"]).reason == "Matches your SQL, Power BI."

@@ -50,11 +50,25 @@ class Match:
     def reason(self) -> str:
         parts = []
         if self.matched:
-            parts.append("Matches your " + ", ".join(self.matched[:5]))
+            parts.append("Matches your " + ", ".join(map(nice, self.matched[:5])))
         if self.missing:
-            parts.append("Missing " + ", ".join(self.missing[:3]))
+            parts.append("Missing " + ", ".join(map(nice, self.missing[:3])))
         parts += self.flags
         return ". ".join(parts) + "." if parts else "Few details in the posting to compare against."
+
+
+_NICE = {"sql": "SQL", "python": "Python", "excel": "Excel", "power bi": "Power BI", "tableau": "Tableau",
+         "javascript": "JavaScript", "typescript": "TypeScript", "jira": "Jira", "a/b testing": "A/B testing",
+         "r": "R", "aws": "AWS", "gcp": "GCP", "azure": "Azure", "java": "Java", "c++": "C++", "html": "HTML",
+         "css": "CSS", "react": "React", "figma": "Figma", "agile": "Agile", "scrum": "Scrum", "git": "Git",
+         "looker": "Looker", "salesforce": "Salesforce", "powerpoint": "PowerPoint", "sas": "SAS", "spss": "SPSS",
+         "api": "API", "apis": "APIs", "etl": "ETL", "ml": "ML", "ai": "AI", "nlp": "NLP", "crm": "CRM",
+         "google analytics": "Google Analytics", "snowflake": "Snowflake", "dbt": "dbt", "kpi": "KPI", "kpis": "KPIs"}
+
+
+def nice(skill: str) -> str:
+    """A skill written the way people write it ("power bi" -> "Power BI")."""
+    return _NICE.get(skill.lower(), skill)
 
 
 def band(score: int) -> str:

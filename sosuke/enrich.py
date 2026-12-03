@@ -213,6 +213,8 @@ def run(conn, prefs: Preferences, limit: int = 25, chat=None, embed_fn=None) -> 
         r = rows.get(j.id)
         return r is None or r["text_hash"] != _hash(j.description) or r[col] is None
 
+    if embed_fn is None and llm.chat_active():
+        return done | {"paused": True}
     if EMBED_MODEL in have or embed_fn:
         todo = [j for j in shown if stale(j, "vec") and len((j.description or "").strip()) > 50][:200]
         vecs = (embed_fn or embed)([_job_text(j) for j in todo]) if todo else []
@@ -224,6 +226,9 @@ def run(conn, prefs: Preferences, limit: int = 25, chat=None, embed_fn=None) -> 
         todo = [j for j in shown if stale(j, "skills") and len((j.description or "").strip()) > 200]
         todo += [j for j in maybe if stale(j, "reloc") and _HINT.search(j.description or "")]
         for j in todo[:limit]:
+            if chat is None and llm.chat_active():  # the user is chatting: let the model answer them
+                done["paused"] = True
+                break
             got = read_job(j, chat=chat)
             if got is None:
                 continue

@@ -110,3 +110,16 @@ def test_no_ollama_means_keyword_matching(tmp_path, monkeypatch):
     assert enrich.run(conn, prefs()) == {"embedded": 0, "read": 0, "relocation_found": 0}
     jobs, scores = enrich.jobs_and_scores(conn, prefs(), RESUME)
     assert jobs and scores
+
+
+def test_background_reading_pauses_while_chatting(tmp_path, monkeypatch):
+    import time
+    from sosuke import llm
+    flag = tmp_path / ".chatting"
+    assert not llm.chat_active(flag)
+    llm.mark_chatting(flag)
+    assert llm.chat_active(flag)
+    assert not llm.chat_active(flag, now=time.time() + llm.CHAT_PAUSE_SEC + 1)
+    monkeypatch.setattr(llm, "chat_active", lambda *a, **k: True)
+    c = db.connect(tmp_path / "t.db")
+    assert enrich.run(c, Preferences()).get("paused") is True

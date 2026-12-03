@@ -166,6 +166,10 @@ CSS = """<style>
   min-height: 0; background: transparent; }
 .st-key-cc_examples button p { font-size: .78rem; color: var(--text-secondary); }
 .st-key-cc_examples button:hover { border-color: var(--accent); }
+[class*="st-key-cc_act_"] button { min-height: 0; padding: .1rem .3rem; }
+[class*="st-key-cc_act_"] button p { font-size: .74rem; color: var(--text-secondary); }
+.st-key-cc_stop button { min-height: 0; padding: 0 .2rem; }
+.st-key-cc_stop button p { font-size: .76rem; color: var(--text-secondary); }
 .cc-hint { text-align: center; font-size: .7rem; color: var(--text-secondary); margin-top: .1rem; }
 </style>"""
 
@@ -195,6 +199,7 @@ def _open(chat_id: int | None) -> None:
     """Switch to a saved conversation (or a blank one when chat_id is None)."""
     _reset()
     st.session_state.chat_id = chat_id
+    _remember(chat_id)
     data = db.load_chat(get_conn(), chat_id) if chat_id else None
     if data:
         st.session_state.messages = data.get("messages", [])
@@ -202,11 +207,20 @@ def _open(chat_id: int | None) -> None:
         st.session_state.chat_tools = {int(k): v for k, v in data.get("tools", {}).items()}
 
 
+def _remember(chat_id: int | None) -> None:
+    """Keep the open chat in the address bar, so a reload (e.g. switching light/dark) reopens it."""
+    if chat_id:
+        st.query_params["chat"] = str(chat_id)
+    else:
+        st.query_params.pop("chat", None)
+
+
 def _save(conn) -> None:
     data = {"messages": st.session_state.messages, "extras": st.session_state.chat_extras,
             "tools": st.session_state.chat_tools}
     first = next((m["content"] for m in st.session_state.messages if m["role"] == "user"), "New chat")
     st.session_state.chat_id = db.save_chat(conn, st.session_state.get("chat_id"), _title(first), data)
+    _remember(st.session_state.chat_id)
 
 
 def _sidebar(conn) -> None:
@@ -231,6 +245,12 @@ def render(scores: dict) -> None:
     st.session_state.setdefault("chat_tools", {})
     st.session_state.setdefault("chat_last_results", [])
     st.session_state.setdefault("chat_id", None)
+    if not st.session_state.get("cc_restored"):  # first run after a reload: reopen the chat in the URL
+        st.session_state.cc_restored = True
+        want = st.query_params.get("chat", "")
+        if want.isdigit() and db.load_chat(conn, int(want)) is not None:
+            _open(int(want))
+    _finish_stopped(conn)
     side, main = st.columns([1, 4.6], gap="medium")
     with side, st.container(key="cc_side"):
         _sidebar(conn)
@@ -258,6 +278,7 @@ def _conversation(conn, scores: dict) -> None:
             st.markdown(m["content"])
             if m["role"] == "assistant":
                 _extras(conn, i, scores)
+                _actions(i, m["content"], last=i == len(st.session_state.messages) - 1)
     live = st.container()  # the new turn streams here, above the input
 
     with st.container(key="cc_input"):
@@ -274,6 +295,38 @@ def _conversation(conn, scores: dict) -> None:
         return
     with live:
         _turn(conn, prompt, model)
+
+
+def _actions(i: int, text: str, last: bool) -> None:
+    """Small Copy (and, on the latest answer, Retry) under a reply."""
+    with st.container(key=f"cc_act_{i}", horizontal=True, gap="small"):
+        with st.popover("Copy", icon=":material/content_copy:", type="tertiary"):
+            st.caption("Use the copy icon at the top right of the box.")
+            st.code(text, language=None, wrap_lines=True)
+        if last and i > 0 and st.button("Retry", key=f"cc_retry_{i}", icon=":material/refresh:", type="tertiary"):
+            question = st.session_state.messages[i - 1]["content"]
+            del st.session_state.messages[i - 1:]
+            st.session_state.chat_extras.pop(i, None)
+            st.session_state.chat_tools.pop(i, None)
+            st.session_state.cc_pending = question
+            st.rerun()
+
+
+def _finish_stopped(conn) -> None:
+    """If the last answer was stopped (Stop clicked mid-reply), keep what had arrived."""
+    run = st.session_state.pop("cc_inflight", None)
+    if not run:
+        return
+    text = run["text"].strip()
+    st.session_state.messages.append({"role": "assistant",
+                                      "content": (text + "\n\n" if text else "") + "*Stopped.*"})
+    n = len(st.session_state.messages) - 1
+    st.session_state.chat_extras[n] = run["attachments"]
+    st.session_state.chat_tools[n] = run["tools"]
+    try:
+        _save(conn)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _options(conn, models: list[str]) -> None:
@@ -302,9 +355,13 @@ def _turn(conn, prompt: str, model: str) -> None:
     ctx = agent.Context.build(conn, prefs(), resume.load_text(), st.session_state.chat_last_results, model,
                               st.session_state.get("chat_last_job", ""))
     turn = agent.Turn()
+    llm.mark_chatting()  # background job reading waits while you chat
+    run = st.session_state.cc_inflight = {"text": "", "tools": turn.tools_used, "attachments": ctx.attachments}
     with st.chat_message("user"):
         st.markdown(prompt)
     with st.chat_message("assistant"):
+        st.button("Stop", key="cc_stop", icon=":material/stop_circle:", type="tertiary",
+                  help="Stop this answer and keep what's written so far")
         steps = st.empty()
         steps.markdown(_tool_lines([], "Thinking…"), unsafe_allow_html=True)
 
@@ -317,14 +374,17 @@ def _turn(conn, prompt: str, model: str) -> None:
                 if first:
                     steps.markdown(_tool_lines(turn.tools_used), unsafe_allow_html=True)
                     first = False
+                run["text"] += piece
                 yield piece
         try:
             reply = st.write_stream(stream())
         except Exception as e:  # noqa: BLE001 (Ollama errors vary; show them, never crash the page)
             reply = f"Sorry, the model ran into a problem: {e}"
             st.error(reply)
+    st.session_state.pop("cc_inflight", None)
+    llm.mark_chatting()
     reply = reply if isinstance(reply, str) else "".join(map(str, reply))
-    st.session_state.messages.append({"role": "assistant", "content": reply.strip() or "(no reply)"})
+    st.session_state.messages.append({"role": "assistant", "content": agent.clean_reply(reply) or "(no reply)"})
     n = len(st.session_state.messages) - 1
     st.session_state.chat_extras[n] = ctx.attachments
     st.session_state.chat_tools[n] = list(turn.tools_used)
