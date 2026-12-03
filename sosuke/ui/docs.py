@@ -105,6 +105,10 @@ def _resume_source(conn, key: str) -> str:
             base = next(v["body"] for v in versions if v["id"] == pick)
     if not base.strip():
         st.info("Upload your resume on the Profile tab first.")
+    elif not versions:
+        first = next((ln.strip() for ln in base.splitlines() if ln.strip()), "")
+        st.caption(f"Using your uploaded resume ({html.escape(first[:40])}, {len(base.split())} words). "
+                   "Upload a different one on the Profile tab.")
     return base
 
 
@@ -117,6 +121,8 @@ def resume_tab(conn, jobs, scores) -> None:
     job, jd = job_picker(conn, jobs, scores, "rt_job")
     st.subheader("2. Your resume")
     base = _resume_source(conn, "rt")
+    if base.strip() and not jd.strip():
+        st.caption("Pick a job or paste a posting above to continue.")
     if not base.strip() or not jd.strip():
         return
     try:

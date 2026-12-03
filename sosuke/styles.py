@@ -2026,6 +2026,10 @@ button[data-testid^="stBaseButton"],
 .st-key-feed_bar > div:first-child { flex: 1 1 260px; }
 .st-key-feed_bar > div { width: auto !important; }
 .st-key-feed_status { gap: .4rem; }
+/* Card buttons line up: the Apply link matches Streamlit's button height */
+.apply-full { padding: 0 10px; min-height: 2rem; line-height: 1.95rem; box-sizing: border-box; }
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-op_"]) { display: none !important; }
+.job-title-row + .board-card-meta, .board-card-meta:last-child { margin-bottom: .35rem; }
 .st-key-feed_status button { min-height: 0; padding: 0 .3rem; }
 .st-key-feed_status button p { font-size: .8rem; color: var(--text-secondary); }
 /* Hidden helper buttons that record Apply clicks and returns to the page */

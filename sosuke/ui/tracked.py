@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 
 import streamlit as st
 
@@ -42,21 +43,30 @@ def render(conn, scores: dict, statuses: list[str], key: str) -> None:
             continue
         m = scores.get(jid)
         with st.container(border=True):
-            head = f"**{job.company}** · {job.title}"
-            if m:
-                head += f"  `{m.score} · {m.band}`"
-            st.markdown(head)
-            st.caption(f"{job.location or 'n/a'} · via {job.source}")
-            c1, c2, c3, c4 = st.columns([1.2, 1.3, 1.3, 1], vertical_alignment="bottom")
+            e = html.escape
+            pill = (f'<span class="fit-pill fit-{m.band.split()[0].lower()}">{m.score} · {e(m.band)}</span>'
+                    if m else "")
+            st.markdown(f'<div class="board-card-company">{e(job.company)}</div>'
+                        f'<div class="job-title-row"><a class="job-title" href="{e(job.url)}" target="_blank">'
+                        f'{e(job.title)}</a>{pill}</div>'
+                        f'<div class="board-card-meta">{e(job.location or "n/a")} · via {e(job.source)}</div>',
+                        unsafe_allow_html=True)
+            c1, c2, c3 = st.columns([1.2, 1.3, 1], vertical_alignment="bottom")
             status = c1.selectbox("Status", db.STATUSES, db.STATUSES.index(t["status"]), key=f"{key}_st_{jid}")
             label = "Follow up on" if status == "Applied" else "Apply by"
             remind = c2.date_input(label, _date(t.get("remind_on")), key=f"{key}_rem_{jid}", format="MM/DD/YYYY")
-            iv_day = c3.date_input("Interview", _date(t.get("interview_on")), key=f"{key}_iv_{jid}",
+            c3.markdown(f'<a class="apply-btn apply-full" href="{e(job.apply_url)}" target="_blank" '
+                        'rel="noopener">Apply ↗</a>', unsafe_allow_html=True)
+            # Less-used fields fold away; they open on their own once there's something in them.
+            details = st.expander("Interview, notes and calendar",
+                                  expanded=bool(t.get("interview_on") or t.get("notes")))
+            d1, d2 = details.columns([1.3, 1])
+            iv_day = d1.date_input("Interview", _date(t.get("interview_on")), key=f"{key}_iv_{jid}",
                                    format="MM/DD/YYYY")
-            iv_time = c4.time_input("Time", dt.time.fromisoformat(t["interview_time"]) if t.get("interview_time")
+            iv_time = d2.time_input("Time", dt.time.fromisoformat(t["interview_time"]) if t.get("interview_time")
                                     else dt.time(10, 0), key=f"{key}_ivt_{jid}", step=900)
-            notes = st.text_input("Notes", t.get("notes") or "", key=f"{key}_n_{jid}",
-                                  placeholder="Recruiter name, referral, what they asked…")
+            notes = details.text_input("Notes", t.get("notes") or "", key=f"{key}_n_{jid}",
+                                       placeholder="Recruiter name, referral, what they asked…")
             new = dict(remind_on=remind.isoformat() if remind else None,
                        interview_on=iv_day.isoformat() if iv_day else None,
                        interview_time=iv_time.strftime("%H:%M") if iv_day else None, notes=notes)
@@ -76,8 +86,7 @@ def render(conn, scores: dict, statuses: list[str], key: str) -> None:
                 st.download_button(f"{kind} · saved {d['created'][:10]}", d["body"].encode(),
                                    f"{kind.replace(' ', '_')}_{job.company}.txt".replace(" ", "_"),
                                    "text/plain", key=f"{key}_doc_{d['id']}", type="tertiary")
-            b1, b2, b3, b4 = st.columns([1, 1.3, 1.3, 1.3])
-            b1.link_button("Apply ↗", job.apply_url, width="stretch")
+            b2, b3, b4 = details.columns(3)
             if iv_day and b2.button("Interview → Calendar", key=f"{key}_cal_{jid}", width="stretch"):
                 _to_calendar(f"iv-{jid}", f"Interview: {job.company} — {job.title}", iv_day,
                              iv_time.strftime("%H:%M"), job.apply_url)
@@ -102,10 +111,6 @@ def _dashboard(conn) -> None:
     c[3].metric("Offers", sm.offers)
     c[4].metric("Response rate", f"{sm.response_rate}%", help="Applications that got any answer: an interview, "
                 "an offer or a rejection.")
-    if sm.applied:
-        weeks = " · ".join(f"{dt.date.fromisoformat(w):%b} {dt.date.fromisoformat(w).day}: {n}"
-                           for w, n in sm.by_week[-4:])
-        st.caption(f"Applications by week (starting) — {weeks}")
 
 
 def _nudges(conn, statuses: list[str]) -> None:
