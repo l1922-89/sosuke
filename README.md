@@ -97,7 +97,7 @@ The assistant is a tool-using agent, not just a chat box. It sees your profile a
 ## How it works
 
 ```
- Job APIs ──(every 15 min; keyed ones every 2 h)──► SQLite (data/sosuke.db)
+ Job APIs ──(every 2 min; keyed ones every 2 h)──► SQLite (data/sosuke.db)
                                                         │
  Your resume ─► skills & profile ─────────────► Matcher (embeddings + rules)
                                                         │
@@ -159,7 +159,7 @@ tests/                 # pytest, no network or real model needed
 - **Local model instead of a cloud API:** free, private, offline, and the resume never leaves the computer. The tradeoff is speed, handled by streaming replies and scoring jobs in the background.
 - **Tools instead of pasting data into the prompt:** the model asks for exactly the jobs it needs, so answers use real postings and the prompt stays small.
 - **Code checks every AI output:** the model drafts, but rules decide what's kept.
-- **Official APIs only**, checked every 15 minutes (keyed APIs every 2 hours to stay in free limits).
+- **Official APIs only**, checked every 2 minutes (keyed APIs every 2 hours to stay in free limits).
 
 ---
 
@@ -170,5 +170,5 @@ tests/                 # pytest, no network or real model needed
 | Local models take 15–60 seconds for long writing | Replies stream; job reading runs in the background |
 | No public demo, since the model runs locally | Screenshots and a demo GIF in this README |
 | Relocation help is often not mentioned | An "include not mentioned" toggle instead of silently hiding jobs |
-| Background checks are macOS only (launchd) | Inside the app, checks run every 15 minutes on any OS |
+| Background checks are macOS only (launchd) | Inside the app, checks run every 2 minutes on any OS |
 | Small models occasionally skip a tool or misread a request | Example prompts, auto-widening searches, and a 5-step tool limit |

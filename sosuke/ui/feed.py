@@ -77,7 +77,7 @@ def _card_html(j, m=None, status: str = "") -> str:
 
 def _job_actions(j, status: str) -> None:
     conn = get_conn()
-    c = st.columns([1.1, 1, 1, 1.25, 1.25, 0.9])
+    c = st.columns([1, 1, 1, 3], vertical_alignment="center")
     # A real link (so the browser opens it) that also presses a hidden button, so
     # Sōsuke knows you opened this application and can ask about it later.
     c[0].markdown(f'<a class="apply-btn apply-full" data-apply-id="{j.id}" href="{html.escape(j.apply_url)}" '
@@ -90,44 +90,40 @@ def _job_actions(j, status: str) -> None:
                    help="Keep it on your Saved tab" if not saved else "Remove from Saved"):
         db.set_status(conn, j.id, None if saved else "Saved")
         st.rerun(scope="fragment")
+    more = c[2].popover("More", width="stretch", type="tertiary")
     applied = status in APPLIED
-    if c[2].button("Applied" if applied else "Applied", key=f"ap_{j.id}", width="stretch",
+    if more.button("Already applied" if applied else "I applied", key=f"ap_{j.id}", width="stretch",
                    disabled=applied, help="Mark it applied; set a follow-up date on your Saved and Applied tabs"):
         db.set_status(conn, j.id, "Applied", remind_on=follow_up_date())
         db.clear_opened(conn, j.id)
         st.toast("Moved to Applied. Follow-up set for a week from today.")
         st.rerun(scope="fragment")
-    for col, label in ((c[3], "Tailor resume"), (c[4], "Cover letter")):
-        if col.button(label, key=f"{label[:2]}_{j.id}", width="stretch"):
+    for label in ("Tailor resume", "Cover letter"):
+        if more.button(label, key=f"{label[:2]}_{j.id}", width="stretch"):
             # Point both document tabs at this job, redraw the whole page, then switch tabs.
             st.session_state["rt_job"] = st.session_state["cl_job"] = st.session_state["doc_job"] = j.id
             st.session_state["goto_tab"] = "Resume" if label == "Tailor resume" else "Cover letter"
             st.rerun(scope="app")
     hidden = status == "Hidden"
-    if c[5].button("Unhide" if hidden else "Hide", key=f"hd_{j.id}", width="stretch", type="tertiary"):
+    if more.button("Unhide" if hidden else "Hide this job", key=f"hd_{j.id}", width="stretch"):
         db.set_status(conn, j.id, None if hidden else "Hidden")
         st.rerun(scope="fragment")
 
 
 def render(scores) -> None:
-    st.caption("Summer 2027 internships from big companies and small ones. Sōsuke checks for new postings "
-               "every 15 minutes while the app is open.")
+    st.caption("Summer 2027 internships, checked for new postings every 2 minutes while the app is open.")
     status = background_checks()
-    c1, c2, _ = st.columns([1, 1, 4])
-    if c1.button("Check now", type="primary", width="stretch"):
-        with st.spinner("Checking every source…"):
-            scheduler.check_once(status, secrets())
-        st.rerun()
-    if c2.button("Reset filters", width="stretch"):
-        for k in FEED_KEYS:
-            st.session_state.pop(k, None)
-        st.rerun()
     if not scores:
         st.info("Upload your resume on the Profile tab to see your fit score next to every job.")
     live_feed(status)
 
 
 @st.fragment(run_every="60s")
+def _reset_filters() -> None:
+    for k in FEED_KEYS:
+        st.session_state.pop(k, None)
+
+
 def live_feed(status):
     """Redraws every minute from the database, so new postings appear without a click."""
     conn, prefs_ = get_conn(), prefs()
@@ -142,27 +138,29 @@ def live_feed(status):
     jobs, scores = enrich.jobs_and_scores(conn, prefs_, resume.load_text())
     tracked = {k: v["status"] for k, v in db.statuses(conn).items()}
 
-    with st.container(border=True):
-        query = st.text_input("Search", key="f_search", placeholder="Company, title or skill, e.g. fintech, SQL")
-        r1 = st.columns([1.3, 1.3], vertical_alignment="bottom")
-        within = r1[0].segmented_control("Posted", list(WITHIN), default="Any time", key="f_within") or "Any time"
-        order = r1[1].segmented_control("Sort by", SORTS, default="Match" if scores else "Newest", key="f_sort",
-                                        help=" · ".join(f"{k}: {v}" for k, v in SORT_HELP.items())) or "Newest"
-        r2 = st.columns([1.6, 2.2], vertical_alignment="bottom")
-        groups = r2[0].segmented_control("Location", list(GROUPS), default=list(GROUPS), key="f_groups",
-                                         selection_mode="multi", format_func=GROUPS.get)
-        bands = r2[1].segmented_control("Fit", BANDS, default=BANDS, key="f_bands", selection_mode="multi",
-                                        disabled=not scores)
-        r3 = st.columns([2, 1.6, 1.4], vertical_alignment="bottom")
-        fields = r3[0].multiselect("Field of work", prefs_.fields, key="f_fields", placeholder="All my fields")
-        sources = r3[1].multiselect("Source", sorted({j.source for j in jobs}), key="f_sources",
-                                    placeholder="All sources")
-        min_score = r3[2].slider("Minimum fit score", 0, 100, prefs_.min_score, step=5, key="f_min",
-                                 disabled=not scores)
-        r4 = st.columns(3)
-        reloc_only = r4[0].toggle("Relocation help only", key="f_reloc")
-        show_applied = r4[1].toggle("Show jobs I applied to", key="f_show_applied")
-        show_hidden = r4[2].toggle("Show hidden jobs", key="f_show_hidden")
+    # One quiet row: search, how recent, and everything else tucked into a Filters menu.
+    with st.container(key="feed_bar", horizontal=True, vertical_alignment="center"):
+        query = st.text_input("Search", key="f_search", label_visibility="collapsed",
+                              placeholder="Search company, title or skill")
+        within = st.segmented_control("Posted", list(WITHIN), default="Any time", key="f_within",
+                                      label_visibility="collapsed") or "Any time"
+        menu = st.popover("Filters", icon=":material/tune:")
+    with menu:
+        order = st.segmented_control("Sort by", SORTS, default="Match" if scores else "Newest", key="f_sort",
+                                     help=" · ".join(f"{k}: {v}" for k, v in SORT_HELP.items())) or "Newest"
+        groups = st.segmented_control("Location", list(GROUPS), default=list(GROUPS), key="f_groups",
+                                      selection_mode="multi", format_func=GROUPS.get)
+        bands = st.segmented_control("Fit", BANDS, default=BANDS, key="f_bands", selection_mode="multi",
+                                     disabled=not scores)
+        min_score = st.slider("Minimum fit score", 0, 100, prefs_.min_score, step=5, key="f_min",
+                              disabled=not scores)
+        fields = st.multiselect("Field of work", prefs_.fields, key="f_fields", placeholder="All my fields")
+        sources = st.multiselect("Source", sorted({j.source for j in jobs}), key="f_sources",
+                                 placeholder="All sources")
+        reloc_only = st.toggle("Relocation help only", key="f_reloc")
+        show_applied = st.toggle("Show jobs I applied to", key="f_show_applied")
+        show_hidden = st.toggle("Show hidden jobs", key="f_show_hidden")
+        st.button("Reset filters", on_click=_reset_filters, type="tertiary")
 
     q = query.strip().lower()
     field_prefs = dataclasses.replace(prefs_, fields=fields)
@@ -205,8 +203,12 @@ def live_feed(status):
     else:
         out.sort(key=lambda j: j.posted or "", reverse=True)
 
-    st.caption(f"{len(out)} internships match your filters · {len(jobs)} fit your preferences · "
-               f"{db.count(conn)} saved postings · {checked}")
+    with st.container(horizontal=True, vertical_alignment="center", key="feed_status"):
+        st.caption(f"{len(out)} internships · {checked}")
+        if st.button("Check now", key="feed_check", type="tertiary", icon=":material/refresh:"):
+            with st.spinner("Checking every source…"):
+                scheduler.check_once(status, secrets())
+            st.rerun(scope="fragment")
     limit = st.session_state.get("feed_limit", 40)
     for j in out[:limit]:
         with st.container(border=True):

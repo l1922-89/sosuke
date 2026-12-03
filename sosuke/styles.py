@@ -2021,6 +2021,13 @@ button[data-testid^="stBaseButton"],
 }
 .apply-btn:hover { background: var(--accent); border-color: var(--accent); color: var(--surface) !important; }
 .apply-full { display: block; text-align: center; padding: 7px 10px; }
+/* Job feed: one quiet row of search + recency + a Filters menu */
+.st-key-feed_bar { gap: .6rem; flex-wrap: wrap; }
+.st-key-feed_bar > div:first-child { flex: 1 1 260px; }
+.st-key-feed_bar > div { width: auto !important; }
+.st-key-feed_status { gap: .4rem; }
+.st-key-feed_status button { min-height: 0; padding: 0 .3rem; }
+.st-key-feed_status button p { font-size: .8rem; color: var(--text-secondary); }
 /* Hidden helper buttons that record Apply clicks and returns to the page */
 [class*="st-key-op_"], .st-key-return_ping, [class*="st-key-js_"] { display: none !important; }
 .new-tag {

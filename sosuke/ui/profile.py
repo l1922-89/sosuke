@@ -97,7 +97,7 @@ def _smart_matching(prefs) -> None:
                    "(about 270 MB, runs on this computer). Until then, fit scores use keyword matching.")
     elif total:
         st.caption(f"Smarter matching: the local AI has read {read} of your {total} jobs. It reads new ones "
-                   "every 15 minutes, checking the skills each job really requires and any relocation help.")
+                   "within a minute or two, checking the skills each job really requires and any relocation help.")
 
 
 _UNLOCKS: dict = {}

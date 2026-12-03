@@ -87,10 +87,10 @@ def render(conn, scores: dict, statuses: list[str], key: str) -> None:
                                                                width="stretch"):
                 _make_prep(conn, job, m)
 
-    if key == "ap":  # Calendar and Reminders live on the Applied tab
-        st.divider()
-        _reminders_section(conn)
-        _calendar_export(conn)
+    if key == "ap":  # Calendar and Reminders live on the Applied tab, folded away until needed
+        with st.expander("Reminders and Calendar"):
+            _reminders_section(conn)
+            _calendar_export(conn)
 
 
 def _dashboard(conn) -> None:
@@ -161,7 +161,7 @@ def _to_calendar(uid, summary, day, time_str, url):
 
 
 def _reminders_section(conn):
-    st.subheader("Reminders app")
+    st.markdown("**Reminders app**")
     if not mac.available():
         st.caption("Reminders sync works on macOS only.")
         return
@@ -188,7 +188,7 @@ def _reminders_section(conn):
 
 
 def _calendar_export(conn):
-    st.subheader("Calendar")
+    st.markdown("**Calendar**")
     items = mac.desired_items(conn, {"apply", "fu", "st"})
     if not items:
         st.caption("Add an apply-by, follow-up or interview date above and it can go on your calendar.")
