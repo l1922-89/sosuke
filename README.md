@@ -2,7 +2,7 @@
 
 **A local AI internship agent. It finds Summer 2027 internships, scores how well each fits your resume, and chats with you to search, explain, tailor resumes, write cover letters and prep interviews. Everything runs on your own computer.**
 
-> **Status:** complete. All features below are built and tested (123 tests).
+> **Status:** complete. All features below are built and tested (134 tests).
 
 ![Asking the assistant for my best matches](docs/demo.gif)
 
