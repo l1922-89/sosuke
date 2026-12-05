@@ -1810,6 +1810,13 @@ footer {
 
 .page-head h1 a { display: none !important; }   /* no anchor link icon */
 
+.page-desc {
+  margin: calc(-1 * var(--s-2)) 0 var(--s-2) 0;
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  max-width: 46rem;
+}
+
 .page-date {
   font-size: 0.85rem;
   color: var(--text-secondary);

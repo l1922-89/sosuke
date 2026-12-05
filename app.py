@@ -21,7 +21,9 @@ today = dt.date.today()
 head, mode = st.columns([6, 1], vertical_alignment="center")
 head.markdown(
     '<div class="page-head"><h1>Sōsuke</h1>'
-    f'<span class="page-date">{today:%b} {today.day}, {today:%Y}</span></div>',
+    f'<span class="page-date">{today:%b} {today.day}, {today:%Y}</span></div>'
+    '<p class="page-desc">Your internship assistant: finds Summer 2027 internships, scores how well each '
+    'fits your resume, and chats with you to apply. Runs on your own computer.</p>',
     unsafe_allow_html=True,
 )
 dark_now = styles.is_dark()

@@ -39,9 +39,9 @@ Sōsuke finds the jobs on a schedule, scores them against your resume, and gives
 | Chat interface with `st.chat_input` and `st.chat_message` | [sosuke/ui/chat.py](sosuke/ui/chat.py) (`render`) |
 | History in `st.session_state` as `{"role", "content"}` dictionaries | `st.session_state.messages` in [sosuke/ui/chat.py](sosuke/ui/chat.py) |
 | Sends the conversation to a language model | `agent.respond` in [sosuke/agent.py](sosuke/agent.py): system prompt + history to a local Ollama model, streamed with `st.write_stream` |
-| API keys kept out of the code | Job API keys read from `.streamlit/secrets.toml` (git-ignored; template in [.streamlit/secrets.example.toml](.streamlit/secrets.example.toml)). The model is local, so it needs no key |
+| API keys kept out of the code | The chat model runs locally with Ollama on purpose (free, private, your resume never leaves the computer), so it needs no API key at all. Job API keys read from `.streamlit/secrets.toml` (git-ignored; template in [.streamlit/secrets.example.toml](.streamlit/secrets.example.toml)). The model is local, so it needs no key |
 | Clear-chat button | **New chat** button at the top of the Recents sidebar, which resets the history (old chats stay saved under Recents) |
-| Clear purpose | Page title, example prompts shown on an empty chat, the "runs on this computer" note under the input, and the system prompt in `agent.system_prompt` |
+| Clear purpose | Page title and one-line description under it, example prompts shown on an empty chat, the "runs on this computer" note under the input, and the system prompt in `agent.system_prompt` |
 | Clean, commented code and a README | Module docstrings throughout, tests in [tests/](tests/), and this file |
 
 ---
@@ -68,7 +68,7 @@ The assistant is a tool-using agent, not just a chat box. It sees your profile a
 6. It understands follow-ups like "the second one" or "it" by remembering the last results and the last job discussed.
 7. **New chat** clears everything.
 
-![The assistant answering with job cards](docs/assistant.png)
+![A three-question conversation with the assistant](docs/conversation.png)
 
 **Honesty guards.** Small local models sometimes invent things, so the code checks their output: skills the AI says a job needs are kept only if they appear in the posting; relocation quotes must appear word for word; tailored resumes are rejected if a number disappears or a skill is added; interview stories lose any sentence with a number that isn't on your resume.
 
